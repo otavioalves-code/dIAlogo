@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.dialogo.sqlite
+*.dialogo.sqlite-wal
+*.dialogo.sqlite-shm
+.DS_Store
+Thumbs.db
