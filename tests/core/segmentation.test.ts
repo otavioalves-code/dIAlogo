@@ -226,12 +226,44 @@ describe('divisão inicial em Unidades de Contexto', () => {
 
     expect(units.length).toBe(3);
     expectContiguous(content, units);
+    expect(units[0]!.speakerTurnNote).toBe('abertura');
+    expect(units[1]!.speakerTurnNote).toBe('pergunta em negrito');
     expect(units[1]!.excerptText.startsWith('Como você avalia o acolhimento?')).toBe(
       true,
     );
     expect(units[1]!.excerptText).toContain('Foi acolhedor.');
+    expect(units[2]!.speakerTurnNote).toBe('pergunta em negrito');
     expect(units[2]!.excerptText.startsWith('E o acompanhamento?')).toBe(true);
     expect(units[2]!.excerptText).toContain('Notei continuidade no cuidado.');
+  });
+
+  it('reconhece as formas femininas padrão de entrevistadora e participante', async () => {
+    const directory = tempDir();
+    directories.push(directory);
+    const project = createSyntheticProject(directory, opened);
+    const text = [
+      'Relato fictício.',
+      '',
+      'Entrevistadora: Como foi o atendimento?',
+      'Participante: Foi cuidadoso.',
+      '',
+      'Pesquisadora: Algo a melhorar?',
+      'Participante: Menos espera.',
+      '',
+    ].join('\n');
+    const materialPath = writeTxt(directory, 'feminino.txt', text);
+
+    const material = await project.importMaterial({
+      filePath: materialPath,
+      externalCode: 'E01',
+    });
+    const units = project.listContextUnits(material.id);
+    const content = readMaterialContent(project.filePath, 'E01');
+
+    expect(units.length).toBe(3);
+    expectContiguous(content, units);
+    expect(units[1]!.speakerTurnNote).toBe('Entrevistadora');
+    expect(units[2]!.speakerTurnNote).toBe('Pesquisadora');
   });
 
   it('junta linhas em branco iniciais ao primeiro bloco sem criar abertura vazia', async () => {

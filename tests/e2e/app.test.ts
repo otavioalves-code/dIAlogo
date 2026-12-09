@@ -220,6 +220,8 @@ describe('janela Electron ponta a ponta', () => {
 
     await page.getByTestId('edit-units-E02').click();
     await waitForUnitCount(page, 3);
+    const docxNotes = await page.locator('.unit-note').allTextContents();
+    expect(docxNotes).toEqual(['abertura', 'pergunta em negrito', 'pergunta em negrito']);
     const docxTexts = await unitTexts(page);
     expect(docxTexts[0]).toContain('E02_SINTETICO');
     expect(docxTexts[1]).toContain('Como você avalia o acolhimento?');

@@ -84,13 +84,15 @@ tests/
   Unidades de Contexto, contenção de Unidades de Registro, hierarquia de
   categorias em 2 níveis e vínculo com Código apenas para Unidade validada.
 - A divisão inicial é determinística e local: marcadores de turno
-  (`Entrevistador:`, `Pesquisador:`, `Entrevistado:`, `Participante:`, `E:`,
-  `P:` — configuráveis na importação) ou parágrafos inteiramente em negrito no
-  `.docx`; na ausência de marcadores, usa blocos separados por linha em branco.
-  O texto anterior à primeira pergunta vira um bloco próprio no topo, sem
-  remover nenhum caractere. No `.docx`, todo parágrafo inteiramente em negrito
-  é tratado como uma pergunta; evite usar negrito em respostas ou títulos para
-  não criar cortes extras.
+  (`Entrevistador:`/`Entrevistadora:`, `Pesquisador:`/`Pesquisadora:`,
+  `Entrevistado:`/`Entrevistada:`, `Participante:`, `E:`, `P:` — configuráveis
+  na importação) ou parágrafos inteiramente em negrito no `.docx`; na ausência
+  de marcadores, usa blocos separados por linha em branco. O texto anterior à
+  primeira pergunta vira um bloco próprio no topo, sem remover nenhum caractere.
+  No `.docx`, todo parágrafo inteiramente em negrito é tratado como uma
+  pergunta e o bloco correspondente aparece identificado como **pergunta em
+  negrito**; evite usar negrito em respostas ou títulos para não criar cortes
+  extras.
 - `start_offset`, `end_offset` e `char_length` usam **pontos de código
   Unicode**, a mesma unidade de `length()` e `substr()` do SQLite. Assim,
   `substr(content_text, start_offset + 1, end_offset - start_offset)` devolve

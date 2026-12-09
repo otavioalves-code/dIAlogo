@@ -11,8 +11,8 @@ import type { TurnMarkers } from './types';
  * `E` e `P` são tratados por padrão como pergunta e resposta, respectivamente.
  */
 export const DEFAULT_TURN_MARKERS: TurnMarkers = {
-  question: ['Entrevistador', 'Pesquisador', 'E'],
-  answer: ['Entrevistado', 'Participante', 'P'],
+  question: ['Entrevistador', 'Entrevistadora', 'Pesquisador', 'Pesquisadora', 'E'],
+  answer: ['Entrevistado', 'Entrevistada', 'Participante', 'P'],
 };
 
 export interface ProposedContextUnit {
@@ -146,6 +146,7 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
   const boldStarts = boldParagraphStarts.filter((offset) =>
     isValidOffset(offset, textLength),
   );
+  const boldStartSet = new Set(boldStarts);
 
   let boundaries = dedupeSorted(
     [...questionStarts, ...boldStarts].filter((offset) =>
@@ -189,7 +190,9 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
       markers.answer,
     );
     const speakerTurnNote =
-      noteAtStart || (startOffset === 0 && hasIntroduction ? 'abertura' : '');
+      noteAtStart ||
+      (boldStartSet.has(startOffset) ? 'pergunta em negrito' : '') ||
+      (startOffset === 0 && hasIntroduction ? 'abertura' : '');
     units.push({ startOffset, endOffset, speakerTurnNote });
   }
 
