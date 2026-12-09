@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { expect } from 'vitest';
 import { DialogoProject } from '../../src/core/project';
-import { countCodePoints, sliceCodePoints } from '../../src/core/normalize';
+import { countCodePoints, sliceCodePoints } from '../../src/core/text-offsets';
 import type { ContextUnitView } from '../../src/core/types';
 
 export function tempDir(prefix = 'dialogo-teste-'): string {

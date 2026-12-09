@@ -134,12 +134,16 @@ export function insertProposedUnits(
       unit.endOffset <= unit.startOffset ||
       unit.endOffset > textLength
     ) {
-      throw new Error('A divisão proposta não cobre o texto de forma contínua.');
+      throw new UserFacingError(
+        'A divisão proposta não cobre o texto de forma contínua. Tente importar novamente o material.',
+      );
     }
     expectedStart = unit.endOffset;
   }
   if (expectedStart !== textLength) {
-    throw new Error('A divisão proposta não cobre o texto até o final.');
+    throw new UserFacingError(
+      'A divisão proposta não cobre o texto até o final. Tente importar novamente o material.',
+    );
   }
   insertDrafts(db, materialId, text, units);
 }
@@ -150,13 +154,13 @@ function replaceWithBoundaries(
   text: string,
   boundaries: number[],
 ): ContextUnitView[] {
-  const values = validateBoundaries(boundaries, countCodePoints(text));
+  const textLength = countCodePoints(text);
+  const values = validateBoundaries(boundaries, textLength);
   const notesByStart = new Map<number, string>();
   for (const row of readRows(db, materialId)) {
     notesByStart.set(row.start_offset, row.speaker_turn_note);
   }
 
-  const textLength = countCodePoints(text);
   const drafts = values.map((startOffset, index) => ({
     startOffset,
     endOffset: index + 1 < values.length ? values[index + 1]! : textLength,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DialogoProject } from '../../src/core/project';
 import type { ContextUnitView } from '../../src/core/types';
-import { sliceCodePoints } from '../../src/core/normalize';
+import { countCodePoints, sliceCodePoints } from '../../src/core/text-offsets';
 import {
   SYNTHETIC_TXT,
   cleanupTestState,
@@ -16,10 +16,6 @@ import {
 const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
-function startProject(directory: string): DialogoProject {
-  return createSyntheticProject(directory, opened);
-}
-
 async function importedProject(): Promise<{
   project: DialogoProject;
   materialId: string;
@@ -28,7 +24,7 @@ async function importedProject(): Promise<{
 }> {
   const directory = tempDir();
   directories.push(directory);
-  const project = startProject(directory);
+  const project = createSyntheticProject(directory, opened);
   const materialPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
   const material = await project.importMaterial({
     filePath: materialPath,
@@ -109,7 +105,7 @@ describe('ajuste manual das Unidades de Contexto', () => {
 
       expect(rows.map((row) => row.sequence_num)).toEqual([1, 2]);
       expect(rows[0]!.start_offset).toBe(0);
-      expect(rows[1]!.end_offset).toBe(content.length);
+      expect(rows[1]!.end_offset).toBe(countCodePoints(content));
       for (const row of rows) {
         expect(row.excerpt_text).toBe(
           sliceCodePoints(content, row.start_offset, row.end_offset),
@@ -129,7 +125,7 @@ describe('ajuste manual das Unidades de Contexto', () => {
     expect(() => project.splitAt(materialId, units[1]!.startOffset)).toThrow(
       /dentro de uma unidade de contexto/i,
     );
-    expect(() => project.splitAt(materialId, content.length + 99)).toThrow(
+    expect(() => project.splitAt(materialId, countCodePoints(content) + 99)).toThrow(
       /dentro de uma unidade de contexto/i,
     );
     expect(() => project.moveBoundary(materialId, units[0]!.id, 3)).toThrow(
@@ -138,9 +134,9 @@ describe('ajuste manual das Unidades de Contexto', () => {
     expect(() => project.updateContextUnits(materialId, [5, 20])).toThrow(
       /precisa começar no início/i,
     );
-    expect(() => project.updateContextUnits(materialId, [0, content.length])).toThrow(
-      /antes do fim do texto/i,
-    );
+    expect(() =>
+      project.updateContextUnits(materialId, [0, countCodePoints(content)]),
+    ).toThrow(/antes do fim do texto/i);
     expect(() => project.updateContextUnits(materialId, [0, 0])).toThrow(
       /ordem/i,
     );

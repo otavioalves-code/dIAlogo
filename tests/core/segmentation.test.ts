@@ -18,10 +18,6 @@ import {
 const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
-function startProject(directory: string): DialogoProject {
-  return createSyntheticProject(directory, opened);
-}
-
 afterEach(() => {
   cleanupTestState(opened, directories);
 });
@@ -30,7 +26,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('agrupa cada pergunta com a resposta inteira e preserva o texto introdutório no topo', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const materialPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
 
     const material = await project.importMaterial({
@@ -63,7 +59,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('usa a reserva por parágrafos quando não há marcadores de turno', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text = SYNTHETIC_PARAGRAPH_TXT;
     const materialPath = writeTxt(directory, 'sem-marcadores.txt', text);
 
@@ -86,7 +82,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('aceita marcadores de turno personalizados informados na importação', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text = [
       'Pesquisa fictícia.',
       '',
@@ -119,7 +115,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('reconhece os marcadores curtos padrão E: e P:', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text = [
       'E01_SINTETICO',
       '',
@@ -151,7 +147,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('grava offsets em pontos de código Unicode, iguais ao length() e ao substr do SQLite', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text = [
       'E01_SINTETICO 😀',
       '',
@@ -214,7 +210,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('trata perguntas em negrito no .docx como início de Unidade de Contexto', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const docxPath = await writeDocx(
       directory,
       'entrevista.docx',
@@ -241,7 +237,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('junta linhas em branco iniciais ao primeiro bloco sem criar abertura vazia', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text = '\n\nEntrevistador: Pergunta?\nEntrevistado: Resposta.';
     const materialPath = writeTxt(directory, 'com-espacos.txt', text);
 
@@ -261,7 +257,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
   it('não cria bloco introdutório quando a primeira pergunta já começa no início', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const text =
       'Entrevistador: Primeira pergunta?\nEntrevistado: Primeira resposta.';
     const materialPath = writeTxt(directory, 'inicio.txt', text);

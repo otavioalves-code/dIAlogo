@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DialogoProject } from '../../src/core/project';
 import { UserFacingError } from '../../src/core/errors';
+import { sha256Hex } from '../../src/core/normalize';
+import { countCodePoints } from '../../src/core/text-offsets';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
   SYNTHETIC_TXT,
@@ -17,14 +18,6 @@ import {
 const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
-function startProject(directory: string): DialogoProject {
-  return createSyntheticProject(directory, opened);
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
-}
-
 afterEach(() => {
   cleanupTestState(opened, directories);
 });
@@ -33,7 +26,7 @@ describe('importação de Material de Pesquisa', () => {
   it('normaliza .txt para UTF-8 sem BOM, quebras \\n e Unicode NFC e grava metadados exatos', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const raw =
       '\uFEFFEntrevistador: Ac\u0327a\u0303o?\r\nEntrevistado: Sim, corac\u0327a\u0303o.\r\n';
     const expected = 'Entrevistador: Ação?\nEntrevistado: Sim, coração.\n';
@@ -46,8 +39,8 @@ describe('importação de Material de Pesquisa', () => {
 
     expect(material.externalCode).toBe('E01');
     expect(material.title).toBe('entrevista-sintetica');
-    expect(material.charLength).toBe([...expected].length);
-    expect(material.contentSha256).toBe(sha256(expected));
+    expect(material.charLength).toBe(countCodePoints(expected));
+    expect(material.contentSha256).toBe(sha256Hex(expected));
     expect(material.contextUnitCount).toBe(1);
 
     const rawDb = openRawDatabase(project.filePath);
@@ -65,8 +58,8 @@ describe('importação de Material de Pesquisa', () => {
       expect(row.content_text).toBe(expected);
       expect(row.content_text).not.toContain('\r');
       expect(row.content_text.startsWith('\uFEFF')).toBe(false);
-      expect(row.char_length).toBe([...expected].length);
-      expect(row.content_sha256).toBe(sha256(expected));
+      expect(row.char_length).toBe(countCodePoints(expected));
+      expect(row.content_sha256).toBe(sha256Hex(expected));
 
       const metadata = JSON.parse(row.metadata_json) as {
         source_file_name?: string;
@@ -84,7 +77,7 @@ describe('importação de Material de Pesquisa', () => {
   it('aceita múltiplos materiais sintéticos no mesmo projeto e sugere o próximo código', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
     const docxPath = await writeDocx(
       directory,
@@ -119,7 +112,7 @@ describe('importação de Material de Pesquisa', () => {
   it('recusa código sintético repetido com mensagem em linguagem simples', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const txtPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
 
     await project.importMaterial({ filePath: txtPath, externalCode: 'E01' });
@@ -132,7 +125,7 @@ describe('importação de Material de Pesquisa', () => {
   it('recusa formatos não suportados e arquivos inexistentes', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const markdown = writeTxt(directory, 'entrevista.md', '# Não aceito');
 
     await expect(
@@ -150,7 +143,7 @@ describe('importação de Material de Pesquisa', () => {
   it('importa .docx com parágrafos e perguntas em negrito', async () => {
     const directory = tempDir();
     directories.push(directory);
-    const project = startProject(directory);
+    const project = createSyntheticProject(directory, opened);
     const docxPath = await writeDocx(
       directory,
       'entrevista.docx',

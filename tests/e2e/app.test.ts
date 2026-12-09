@@ -5,6 +5,7 @@ import {
   type Page,
 } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { countCodePoints, sliceCodePoints } from '../../src/core/text-offsets';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
   SYNTHETIC_PARAGRAPH_TXT,
@@ -217,6 +218,15 @@ describe('janela Electron ponta a ponta', () => {
     expect(secondSha).toMatch(/^[0-9a-f]{64}$/);
     expect(secondSha).not.toBe(firstSha);
 
+    await page.getByTestId('edit-units-E02').click();
+    await waitForUnitCount(page, 3);
+    const docxTexts = await unitTexts(page);
+    expect(docxTexts[0]).toContain('E02_SINTETICO');
+    expect(docxTexts[1]).toContain('Como você avalia o acolhimento?');
+    expect(docxTexts[1]).toContain('Foi acolhedor. A recepção explicou o fluxo.');
+    expect(docxTexts[2]).toContain('E o acompanhamento?');
+    expect(docxTexts[2]).toContain('Notei continuidade no cuidado.');
+
     await page.waitForFunction(
       () =>
         (document.querySelector('[data-testid="material-code"]') as HTMLInputElement)
@@ -265,6 +275,7 @@ describe('janela Electron ponta a ponta', () => {
         return null;
       }
       const target = index + 8;
+      const prefix = content.slice(0, target);
       const range = document.createRange();
       range.setStart(textNode, target);
       range.setEnd(textNode, Math.min(target + 1, content.length));
@@ -272,7 +283,7 @@ describe('janela Electron ponta a ponta', () => {
       selection?.removeAllRanges();
       selection?.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
-      return target;
+      return { target, prefix };
     });
     expect(splitOffset).not.toBeNull();
     await page.waitForFunction(
@@ -285,6 +296,9 @@ describe('janela Electron ponta a ponta', () => {
     expect(
       await page.getByTestId('context-message').textContent(),
     ).toContain('separada no ponto selecionado');
+    texts = await unitTexts(page);
+    expect(texts[0]).toBe(splitOffset!.prefix);
+    expect(texts[1]).toContain('Como você avalia o acolhimento?');
 
     const divider = page.locator('[data-testid="divider"]').first();
     await divider.scrollIntoViewIfNeeded();
@@ -422,10 +436,12 @@ describe('janela Electron ponta a ponta', () => {
       expect(rows.length).toBeGreaterThan(1);
       expect(rows[0]!.sequence_num).toBe(1);
       expect(rows[0]!.start_offset).toBe(0);
-      expect(rows[rows.length - 1]!.end_offset).toBe(material.content_text.length);
+      expect(rows[rows.length - 1]!.end_offset).toBe(
+        countCodePoints(material.content_text),
+      );
       rows.forEach((row, index) => {
         expect(row.excerpt_text).toBe(
-          material.content_text.slice(row.start_offset, row.end_offset),
+          sliceCodePoints(material.content_text, row.start_offset, row.end_offset),
         );
         if (index + 1 < rows.length) {
           expect(row.end_offset).toBe(rows[index + 1]!.start_offset);

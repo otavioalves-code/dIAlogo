@@ -80,6 +80,10 @@ function dedupeSorted(values: number[]): number[] {
   return [...new Set(values)].sort((a, b) => a - b);
 }
 
+function isValidOffset(offset: number, textLength: number): boolean {
+  return Number.isInteger(offset) && offset >= 0 && offset < textLength;
+}
+
 function speakerNoteAt(
   text: string,
   start: number,
@@ -139,21 +143,19 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
     }
   }
 
-  const boldStarts = boldParagraphStarts.filter(
-    (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
+  const boldStarts = boldParagraphStarts.filter((offset) =>
+    isValidOffset(offset, textLength),
   );
 
   let boundaries = dedupeSorted(
-    [...questionStarts, ...boldStarts].filter(
-      (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
+    [...questionStarts, ...boldStarts].filter((offset) =>
+      isValidOffset(offset, textLength),
     ),
   );
 
   if (boundaries.length === 0) {
     boundaries = dedupeSorted(
-      paragraphStarts.filter(
-        (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
-      ),
+      paragraphStarts.filter((offset) => isValidOffset(offset, textLength)),
     );
   }
 

@@ -5,6 +5,7 @@ import type {
   Result,
   WorkspaceState,
 } from '../core/types';
+import { countCodePoints } from '../core/text-offsets';
 
 declare global {
   interface Window {
@@ -31,15 +32,6 @@ function messageOf(error: unknown): string {
 
 function showError(target: HTMLElement, error: unknown): void {
   setMessage(target, messageOf(error), 'error');
-}
-
-/** Quantidade de pontos de código Unicode, a mesma unidade dos offsets do SQLite. */
-function countCodePoints(text: string): number {
-  let total = 0;
-  for (const _character of text) {
-    total += 1;
-  }
-  return total;
 }
 
 async function unwrap<T>(promise: Promise<Result<T>>): Promise<T> {
@@ -284,22 +276,30 @@ function startDividerDrag(
   window.addEventListener('pointerup', onUp, { once: true });
 }
 
+async function runUnitAction(
+  action: Promise<Result<ContextUnitView[]>>,
+  successMessage: string,
+  onSuccess?: () => void,
+): Promise<void> {
+  try {
+    const units = await unwrap(action);
+    onSuccess?.();
+    renderUnits(units);
+    setMessage(element('context-message'), successMessage, 'success');
+  } catch (error) {
+    showError(element('context-message'), error);
+  }
+}
+
 async function applyBoundaryMove(
   materialId: string,
   unitId: string,
   offset: number,
 ): Promise<void> {
-  try {
-    const units = await unwrap(api.moveBoundary(materialId, unitId, offset));
-    renderUnits(units);
-    setMessage(
-      element('context-message'),
-      'Divisória ajustada. Nenhum caractere foi removido do texto.',
-      'success',
-    );
-  } catch (error) {
-    showError(element('context-message'), error);
-  }
+  await runUnitAction(
+    api.moveBoundary(materialId, unitId, offset),
+    'Divisória ajustada. Nenhum caractere foi removido do texto.',
+  );
 }
 
 function createUnitCard(unit: ContextUnitView, index: number): HTMLElement {
@@ -354,17 +354,10 @@ function createUnitCard(unit: ContextUnitView, index: number): HTMLElement {
 }
 
 async function mergePrevious(materialId: string, unitId: string): Promise<void> {
-  try {
-    const units = await unwrap(api.mergeWithPrevious(materialId, unitId));
-    renderUnits(units);
-    setMessage(
-      element('context-message'),
-      'Unidades de Contexto juntadas.',
-      'success',
-    );
-  } catch (error) {
-    showError(element('context-message'), error);
-  }
+  await runUnitAction(
+    api.mergeWithPrevious(materialId, unitId),
+    'Unidades de Contexto juntadas.',
+  );
 }
 
 function caretOffsetAt(x: number, y: number): number | null {
@@ -446,18 +439,11 @@ async function splitAtSelection(): Promise<void> {
     );
     return;
   }
-  try {
-    const units = await unwrap(api.splitAt(materialId, offset));
-    window.getSelection()?.removeAllRanges();
-    renderUnits(units);
-    setMessage(
-      element('context-message'),
-      'Unidade de Contexto separada no ponto selecionado.',
-      'success',
-    );
-  } catch (error) {
-    showError(element('context-message'), error);
-  }
+  await runUnitAction(
+    api.splitAt(materialId, offset),
+    'Unidade de Contexto separada no ponto selecionado.',
+    () => window.getSelection()?.removeAllRanges(),
+  );
 }
 
 async function handleCreateProject(): Promise<void> {

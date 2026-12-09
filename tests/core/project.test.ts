@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DialogoProject } from '../../src/core/project';
 import { DEFAULT_TURN_MARKERS } from '../../src/core/segmentation';
 import { UserFacingError } from '../../src/core/errors';
+import { countCodePoints } from '../../src/core/text-offsets';
 import {
   SYNTHETIC_TXT,
   cleanupTestState,
@@ -177,7 +178,7 @@ describe('projeto local (.dialogo.sqlite)', () => {
       expect(row.content_sha256).toBe(
         createHash('sha256').update(Buffer.from(row.content_text, 'utf8')).digest('hex'),
       );
-      expect(row.char_length).toBe([...row.content_text].length);
+      expect(row.char_length).toBe(countCodePoints(row.content_text));
     } finally {
       raw.close();
     }

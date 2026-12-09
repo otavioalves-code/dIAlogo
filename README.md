@@ -28,8 +28,9 @@ npm start
 
 `npm start` compila o aplicativo e abre a janela do Electron. Na tela inicial:
 
-1. Informe o caminho do arquivo `.dialogo.sqlite` (ou use “Escolher pasta…”),
-   o título, o objetivo e as notas metodológicas e clique em **Criar projeto**.
+1. Informe o caminho do arquivo `.dialogo.sqlite` (ou use “Escolher onde
+   salvar…”), o título, o objetivo e as notas metodológicas e clique em
+   **Criar projeto**.
    Para retomar, informe o caminho existente e clique em **Abrir projeto existente**.
 2. Marque o aviso obrigatório de anonimização prévia para liberar a importação.
 3. Importe um `.txt` (UTF-8) ou `.docx`. O texto é normalizado (UTF-8, quebras
