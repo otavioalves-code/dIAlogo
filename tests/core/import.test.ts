@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DialogoProject } from '../../src/core/project';
+import type { DialogoProject } from '../../src/core/project';
 import { UserFacingError } from '../../src/core/errors';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
   SYNTHETIC_TXT,
-  newProjectFile,
+  cleanupTestState,
+  createSyntheticProject,
   openRawDatabase,
   tempDir,
   writeDocx,
@@ -18,14 +18,7 @@ const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
 function startProject(directory: string): DialogoProject {
-  const project = DialogoProject.create({
-    filePath: newProjectFile(directory),
-    title: 'Pesquisa sintética',
-    researchObjective: '',
-    methodologyNotes: '',
-  });
-  opened.push(project);
-  return project;
+  return createSyntheticProject(directory, opened);
 }
 
 function sha256(text: string): string {
@@ -33,16 +26,7 @@ function sha256(text: string): string {
 }
 
 afterEach(() => {
-  for (const project of opened.splice(0)) {
-    try {
-      project.close();
-    } catch {
-      // Já fechado.
-    }
-  }
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  cleanupTestState(opened, directories);
 });
 
 describe('importação de Material de Pesquisa', () => {

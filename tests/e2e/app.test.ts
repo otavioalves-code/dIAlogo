@@ -7,6 +7,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
+  SYNTHETIC_PARAGRAPH_TXT,
   SYNTHETIC_TXT,
   newProjectFile,
   openRawDatabase,
@@ -19,6 +20,7 @@ let directory = '';
 let projectFile = '';
 let txtPath = '';
 let docxPath = '';
+let fallbackPath = '';
 let editedUnitCount = 0;
 
 const apps: ElectronApplication[] = [];
@@ -39,17 +41,49 @@ function electronEnvironment(): Record<string, string> {
 }
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
-  const app = await electron.launch({
-    args: ['.'],
-    cwd: process.cwd(),
-    env: electronEnvironment(),
-    timeout: 60000,
-  });
-  apps.push(app);
-  const page = await app.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  await page.waitForSelector('[data-testid="welcome-screen"]');
-  return { app, page };
+  let lastError: unknown = null;
+  let lastDiagnostics: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const app = await electron.launch({
+      args: ['.'],
+      cwd: process.cwd(),
+      env: electronEnvironment(),
+      timeout: 60000,
+    });
+    const diagnostics: string[] = [];
+    try {
+      const page = await app.firstWindow();
+      page.on('console', (message) => diagnostics.push(`console: ${message.text()}`));
+      page.on('pageerror', (error) => diagnostics.push(`pageerror: ${error.message}`));
+      await page.waitForLoadState('domcontentloaded');
+      await page.waitForSelector('[data-testid="welcome-screen"]');
+      // Em máquinas lentas o preload pode terminar depois do primeiro DOM.
+      await page.waitForFunction(
+        () =>
+          typeof (window as unknown as { dialogo?: unknown }).dialogo === 'object',
+        undefined,
+        { timeout: 30000 },
+      );
+      apps.push(app);
+      return { app, page };
+    } catch (error) {
+      lastError = error;
+      lastDiagnostics = diagnostics.slice();
+      try {
+        await app.close();
+      } catch {
+        // Segunda tentativa abaixo.
+      }
+    }
+  }
+  const detail = lastDiagnostics.length
+    ? `\nDiagnóstico da janela:\n${lastDiagnostics.join('\n')}`
+    : '';
+  throw new Error(
+    `Não foi possível abrir a janela do Electron. ${
+      lastError instanceof Error ? lastError.message : String(lastError)
+    }${detail}`,
+  );
 }
 
 async function waitForUnitCount(page: Page, count: number): Promise<void> {
@@ -71,6 +105,7 @@ beforeAll(async () => {
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
+  fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
 });
 
 afterAll(async () => {
@@ -87,6 +122,13 @@ afterAll(async () => {
 describe('janela Electron ponta a ponta', () => {
   it('cria projeto, exige anonimização, importa TXT/DOCX e permite ajustar os recortes', async () => {
     const { app, page } = await launch();
+
+    const httpRequests: string[] = [];
+    page.on('request', (request) => {
+      if (/^https?:/i.test(request.url())) {
+        httpRequests.push(request.url());
+      }
+    });
 
     const security = await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];
@@ -175,8 +217,28 @@ describe('janela Electron ponta a ponta', () => {
     expect(secondSha).toMatch(/^[0-9a-f]{64}$/);
     expect(secondSha).not.toBe(firstSha);
 
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="material-code"]') as HTMLInputElement)
+          ?.value === 'E03',
+    );
+    await page.getByTestId('material-path').fill(fallbackPath);
+    await page.getByTestId('import-material').click();
+    await page.waitForSelector('[data-testid="material-code-E03"]');
+    await page.getByTestId('edit-units-E03').click();
+    await waitForUnitCount(page, 3);
+    const fallbackTexts = await unitTexts(page);
+    expect(fallbackTexts[0]).toContain('Primeiro parágrafo do relato fictício.');
+    expect(fallbackTexts[1]).toContain('Segundo parágrafo.');
+    expect(fallbackTexts[2]).toContain('Terceiro parágrafo.');
+
     await page.getByTestId('edit-units-E01').click();
-    await page.waitForSelector('[data-testid="context-units"]');
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-unit-text]')
+          ?.textContent?.includes('E01_SINTETICO') === true,
+    );
     await waitForUnitCount(page, 3);
 
     let texts = await unitTexts(page);
@@ -268,6 +330,61 @@ describe('janela Electron ponta a ponta', () => {
 
     editedUnitCount = (await unitTexts(page)).length;
     expect(editedUnitCount).toBe(3);
+
+    const immutability = await app.evaluate(async (_electron, filePath) => {
+      const mainModule = process.mainModule as
+        | (NodeModule & { require: (id: string) => unknown })
+        | undefined;
+      if (!mainModule) {
+        throw new Error('Módulo principal do Electron indisponível');
+      }
+      const { DatabaseSync } = mainModule.require('node:sqlite') as typeof import('node:sqlite');
+      const db = new DatabaseSync(filePath);
+      const result = { text: '', sha: '', title: '' };
+      try {
+        const material = db
+          .prepare('SELECT id FROM research_materials WHERE external_code = ?')
+          .get('E01') as { id: string } | undefined;
+        if (!material) {
+          throw new Error('Material E01 não persistido');
+        }
+        try {
+          db.prepare('UPDATE research_materials SET content_text = ? WHERE id = ?').run(
+            'texto adulterado',
+            material.id,
+          );
+          result.text = 'permitido';
+        } catch (error) {
+          result.text = error instanceof Error ? error.message : String(error);
+        }
+        try {
+          db.prepare('UPDATE research_materials SET content_sha256 = ? WHERE id = ?').run(
+            '0'.repeat(64),
+            material.id,
+          );
+          result.sha = 'permitido';
+        } catch (error) {
+          result.sha = error instanceof Error ? error.message : String(error);
+        }
+        try {
+          db.prepare('UPDATE research_materials SET title = ? WHERE id = ?').run(
+            'Título revisado',
+            material.id,
+          );
+          result.title = 'permitido';
+        } catch (error) {
+          result.title = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        db.close();
+      }
+      return result;
+    }, projectFile);
+    expect(immutability.text).toMatch(/imutavel/i);
+    expect(immutability.sha).toMatch(/imutavel/i);
+    expect(immutability.title).toBe('permitido');
+
+    expect(httpRequests).toEqual([]);
 
     await app.close();
   });

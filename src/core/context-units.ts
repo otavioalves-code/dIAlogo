@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createId } from './ids';
-import { UserFacingError } from './errors';
+import { UserFacingError, MATERIAL_NOT_FOUND_MESSAGE } from './errors';
 import { inTransaction } from './database';
+import { countCodePoints, sliceCodePoints } from './normalize';
 import type { ContextUnitView } from './types';
 import type { ProposedContextUnit } from './segmentation';
 
@@ -48,7 +49,7 @@ export function readMaterialText(db: DatabaseSync, materialId: string): string {
     .prepare('SELECT content_text FROM research_materials WHERE id = ?')
     .get(materialId) as { content_text?: string } | undefined;
   if (!row || typeof row.content_text !== 'string') {
-    throw new UserFacingError('Material de Pesquisa não encontrado neste projeto.');
+    throw new UserFacingError(MATERIAL_NOT_FOUND_MESSAGE);
   }
   return row.content_text;
 }
@@ -108,7 +109,7 @@ function insertDrafts(
       index + 1,
       draft.startOffset,
       draft.endOffset,
-      text.slice(draft.startOffset, draft.endOffset),
+      sliceCodePoints(text, draft.startOffset, draft.endOffset),
       draft.speakerTurnNote,
     );
   });
@@ -126,17 +127,18 @@ export function insertProposedUnits(
     );
   }
   let expectedStart = 0;
+  const textLength = countCodePoints(text);
   for (const unit of units) {
     if (
       unit.startOffset !== expectedStart ||
       unit.endOffset <= unit.startOffset ||
-      unit.endOffset > text.length
+      unit.endOffset > textLength
     ) {
       throw new Error('A divisão proposta não cobre o texto de forma contínua.');
     }
     expectedStart = unit.endOffset;
   }
-  if (expectedStart !== text.length) {
+  if (expectedStart !== textLength) {
     throw new Error('A divisão proposta não cobre o texto até o final.');
   }
   insertDrafts(db, materialId, text, units);
@@ -148,15 +150,16 @@ function replaceWithBoundaries(
   text: string,
   boundaries: number[],
 ): ContextUnitView[] {
-  const values = validateBoundaries(boundaries, text.length);
+  const values = validateBoundaries(boundaries, countCodePoints(text));
   const notesByStart = new Map<number, string>();
   for (const row of readRows(db, materialId)) {
     notesByStart.set(row.start_offset, row.speaker_turn_note);
   }
 
+  const textLength = countCodePoints(text);
   const drafts = values.map((startOffset, index) => ({
     startOffset,
-    endOffset: index + 1 < values.length ? values[index + 1]! : text.length,
+    endOffset: index + 1 < values.length ? values[index + 1]! : textLength,
     speakerTurnNote: notesByStart.get(startOffset) ?? '',
   }));
 
@@ -257,7 +260,9 @@ export function moveBoundary(
   const text = readMaterialText(db, materialId);
   const lower = rows[index - 1]!.start_offset + 1;
   const upperExclusive =
-    index + 1 < rows.length ? rows[index + 1]!.start_offset : text.length;
+    index + 1 < rows.length
+      ? rows[index + 1]!.start_offset
+      : countCodePoints(text);
   const target = Math.min(Math.max(offset, lower), upperExclusive - 1);
 
   if (target === rows[index]!.start_offset) {

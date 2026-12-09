@@ -66,9 +66,6 @@ CREATE TABLE IF NOT EXISTS categories (
     UNIQUE (project_id, parent_id, name)
 ) STRICT;
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_categories_root_name
-    ON categories (project_id, name) WHERE parent_id IS NULL;
-
 CREATE TABLE IF NOT EXISTS codes (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

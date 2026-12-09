@@ -1,11 +1,14 @@
-import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DialogoProject } from '../../src/core/project';
 import type { ContextUnitView } from '../../src/core/types';
+import { sliceCodePoints } from '../../src/core/normalize';
 import {
   SYNTHETIC_TXT,
-  newProjectFile,
+  cleanupTestState,
+  createSyntheticProject,
+  expectContiguous,
   openRawDatabase,
+  readMaterialContent,
   tempDir,
   writeTxt,
 } from './helpers';
@@ -14,27 +17,7 @@ const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
 function startProject(directory: string): DialogoProject {
-  const project = DialogoProject.create({
-    filePath: newProjectFile(directory),
-    title: 'Pesquisa sintética',
-    researchObjective: '',
-    methodologyNotes: '',
-  });
-  opened.push(project);
-  return project;
-}
-
-function expectContiguous(text: string, units: ContextUnitView[]): void {
-  expect(units.length).toBeGreaterThan(0);
-  expect(units[0]!.startOffset).toBe(0);
-  expect(units[units.length - 1]!.endOffset).toBe(text.length);
-  units.forEach((unit, index) => {
-    expect(text.slice(unit.startOffset, unit.endOffset)).toBe(unit.excerptText);
-    if (index + 1 < units.length) {
-      expect(unit.endOffset).toBe(units[index + 1]!.startOffset);
-    }
-  });
-  expect(units.map((unit) => unit.excerptText).join('')).toBe(text);
+  return createSyntheticProject(directory, opened);
 }
 
 async function importedProject(): Promise<{
@@ -52,33 +35,12 @@ async function importedProject(): Promise<{
     externalCode: 'E01',
   });
   const units = project.listContextUnits(material.id);
-  const content = readMaterialContent(project.filePath, material.id);
+  const content = readMaterialContent(project.filePath, 'E01');
   return { project, materialId: material.id, content, units };
 }
 
-function readMaterialContent(projectFile: string, materialId: string): string {
-  const db = openRawDatabase(projectFile);
-  try {
-    const row = db
-      .prepare('SELECT content_text FROM research_materials WHERE id = ?')
-      .get(materialId) as { content_text: string };
-    return row.content_text;
-  } finally {
-    db.close();
-  }
-}
-
 afterEach(() => {
-  for (const project of opened.splice(0)) {
-    try {
-      project.close();
-    } catch {
-      // Já fechado.
-    }
-  }
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  cleanupTestState(opened, directories);
 });
 
 describe('ajuste manual das Unidades de Contexto', () => {
@@ -110,7 +72,9 @@ describe('ajuste manual das Unidades de Contexto', () => {
     expect(split[1]!.startOffset).toBe(units[1]!.startOffset);
     expect(split[1]!.endOffset).toBe(offset);
     expect(split[2]!.startOffset).toBe(offset);
-    expect(split[2]!.excerptText).toBe(content.slice(offset, units[1]!.endOffset));
+    expect(split[2]!.excerptText).toBe(
+      sliceCodePoints(content, offset, units[1]!.endOffset),
+    );
   });
 
   it('move uma divisória por arraste e mantém o texto contínuo', async () => {
@@ -122,7 +86,7 @@ describe('ajuste manual das Unidades de Contexto', () => {
     expectContiguous(content, moved);
     expect(moved[0]!.endOffset).toBe(5);
     expect(moved[1]!.startOffset).toBe(5);
-    expect(moved[0]!.excerptText).toBe(content.slice(0, 5));
+    expect(moved[0]!.excerptText).toBe(sliceCodePoints(content, 0, 5));
   });
 
   it('grava no SQLite divisórias e trechos exatos, com sequência contínua', async () => {
@@ -148,7 +112,7 @@ describe('ajuste manual das Unidades de Contexto', () => {
       expect(rows[1]!.end_offset).toBe(content.length);
       for (const row of rows) {
         expect(row.excerpt_text).toBe(
-          content.slice(row.start_offset, row.end_offset),
+          sliceCodePoints(content, row.start_offset, row.end_offset),
         );
       }
     } finally {

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DialogoProject } from '../../src/core/project';
 import { DEFAULT_TURN_MARKERS } from '../../src/core/segmentation';
 import { UserFacingError } from '../../src/core/errors';
 import {
   SYNTHETIC_TXT,
-  newProjectFile,
+  cleanupTestState,
+  createSyntheticProject,
   openRawDatabase,
   tempDir,
   writeTxt,
@@ -15,30 +15,16 @@ import {
 const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
-function projectAt(directory: string, name = 'projeto'): string {
-  const filePath = newProjectFile(directory, name);
-  opened.push(
-    DialogoProject.create({
-      filePath,
-      title: 'Pesquisa sintética',
-      researchObjective: 'Compreender o acolhimento (dados fictícios).',
-      methodologyNotes: 'Análise de Conteúdo segundo Bardin.',
-    }),
-  );
-  return filePath;
+function projectAt(directory: string): string {
+  return createSyntheticProject(directory, opened, {
+    title: 'Pesquisa sintética',
+    researchObjective: 'Compreender o acolhimento (dados fictícios).',
+    methodologyNotes: 'Análise de Conteúdo segundo Bardin.',
+  }).filePath;
 }
 
 afterEach(() => {
-  for (const project of opened.splice(0)) {
-    try {
-      project.close();
-    } catch {
-      // Já fechado pelo próprio teste.
-    }
-  }
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  cleanupTestState(opened, directories);
 });
 
 describe('projeto local (.dialogo.sqlite)', () => {

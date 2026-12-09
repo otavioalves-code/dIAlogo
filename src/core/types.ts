@@ -72,14 +72,9 @@ export interface DialogoBridge {
   createProject(request: CreateProjectRequest): Promise<Result<WorkspaceState>>;
   openProject(filePath: string): Promise<Result<WorkspaceState>>;
   getWorkspace(): Promise<Result<WorkspaceState | null>>;
-  getStorageDiagnostics(): Promise<Result<StorageDiagnostics>>;
   nextExternalCode(): Promise<Result<string>>;
   importMaterial(request: ImportMaterialRequest): Promise<Result<MaterialSummary>>;
   listContextUnits(materialId: string): Promise<Result<ContextUnitView[]>>;
-  updateContextUnits(
-    materialId: string,
-    boundaries: number[],
-  ): Promise<Result<ContextUnitView[]>>;
   mergeWithPrevious(
     materialId: string,
     unitId: string,

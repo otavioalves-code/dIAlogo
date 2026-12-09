@@ -3,11 +3,10 @@ import { app, dialog, ipcMain } from 'electron';
 import { DialogoProject } from '../core/project';
 import { DEFAULT_TURN_MARKERS } from '../core/segmentation';
 import { UserFacingError } from '../core/errors';
+import { IPC_CHANNELS } from '../core/channels';
 import type {
-  ContextUnitView,
   CreateProjectRequest,
   ImportMaterialRequest,
-  MaterialSummary,
   Result,
   WorkspaceState,
 } from '../core/types';
@@ -55,7 +54,7 @@ function handle<Args extends unknown[], Value>(
 }
 
 export function registerIpcHandlers(): void {
-  handle('dialogo:choose-project-save', async () => {
+  handle(IPC_CHANNELS.chooseProjectSave, async () => {
     const result = await dialog.showSaveDialog({
       title: 'Salvar projeto dIAlogo',
       defaultPath: path.join(app.getPath('documents'), 'meu-projeto.dialogo.sqlite'),
@@ -64,7 +63,7 @@ export function registerIpcHandlers(): void {
     return result.canceled || !result.filePath ? null : result.filePath;
   });
 
-  handle('dialogo:choose-project-file', async () => {
+  handle(IPC_CHANNELS.chooseProjectFile, async () => {
     const result = await dialog.showOpenDialog({
       title: 'Abrir projeto dIAlogo',
       properties: ['openFile'],
@@ -75,7 +74,7 @@ export function registerIpcHandlers(): void {
       : result.filePaths[0] ?? null;
   });
 
-  handle('dialogo:choose-material-file', async () => {
+  handle(IPC_CHANNELS.chooseMaterialFile, async () => {
     const result = await dialog.showOpenDialog({
       title: 'Escolher Material de Pesquisa',
       properties: ['openFile'],
@@ -86,52 +85,46 @@ export function registerIpcHandlers(): void {
       : result.filePaths[0] ?? null;
   });
 
-  handle('dialogo:create-project', (request: CreateProjectRequest) => {
+  handle(IPC_CHANNELS.createProject, (request: CreateProjectRequest) => {
     const project = DialogoProject.create(request);
     currentProject?.close();
     currentProject = project;
     return workspaceState();
   });
 
-  handle('dialogo:open-project', (filePath: string) => {
+  handle(IPC_CHANNELS.openProject, (filePath: string) => {
     const project = DialogoProject.open(filePath);
     currentProject?.close();
     currentProject = project;
     return workspaceState();
   });
 
-  handle('dialogo:get-workspace', () => (currentProject ? workspaceState() : null));
-
-  handle('dialogo:storage-diagnostics', () =>
-    requireProject().getStorageDiagnostics(),
+  handle(IPC_CHANNELS.getWorkspace, () =>
+    currentProject ? workspaceState() : null,
   );
 
-  handle('dialogo:next-external-code', () => requireProject().nextExternalCode());
+  handle(IPC_CHANNELS.nextExternalCode, () =>
+    requireProject().nextExternalCode(),
+  );
 
-  handle('dialogo:import-material', (request: ImportMaterialRequest) =>
+  handle(IPC_CHANNELS.importMaterial, (request: ImportMaterialRequest) =>
     requireProject().importMaterial(request),
   );
 
-  handle('dialogo:list-context-units', (materialId: string) =>
+  handle(IPC_CHANNELS.listContextUnits, (materialId: string) =>
     requireProject().listContextUnits(materialId),
   );
 
-  handle(
-    'dialogo:update-context-units',
-    (materialId: string, boundaries: number[]): ContextUnitView[] =>
-      requireProject().updateContextUnits(materialId, boundaries),
-  );
-
-  handle('dialogo:merge-context-unit', (materialId: string, unitId: string) =>
+  handle(IPC_CHANNELS.mergeContextUnit, (materialId: string, unitId: string) =>
     requireProject().mergeWithPrevious(materialId, unitId),
   );
 
-  handle('dialogo:split-context-unit', (materialId: string, offset: number) =>
+  handle(IPC_CHANNELS.splitContextUnit, (materialId: string, offset: number) =>
     requireProject().splitAt(materialId, offset),
   );
 
   handle(
-    'dialogo:move-context-boundary',
+    IPC_CHANNELS.moveContextBoundary,
     (materialId: string, unitId: string, offset: number) =>
       requireProject().moveBoundary(materialId, unitId, offset),
   );
@@ -141,5 +134,3 @@ export function closeCurrentProject(): void {
   currentProject?.close();
   currentProject = null;
 }
-
-export type { MaterialSummary };

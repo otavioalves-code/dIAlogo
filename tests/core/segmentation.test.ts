@@ -1,12 +1,15 @@
-import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DialogoProject } from '../../src/core/project';
-import type { ContextUnitView } from '../../src/core/types';
+import type { DialogoProject } from '../../src/core/project';
+import { countCodePoints } from '../../src/core/normalize';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
+  SYNTHETIC_PARAGRAPH_TXT,
   SYNTHETIC_TXT,
-  newProjectFile,
+  cleanupTestState,
+  createSyntheticProject,
+  expectContiguous,
   openRawDatabase,
+  readMaterialContent,
   tempDir,
   writeDocx,
   writeTxt,
@@ -16,55 +19,11 @@ const opened: DialogoProject[] = [];
 const directories: string[] = [];
 
 function startProject(directory: string): DialogoProject {
-  const project = DialogoProject.create({
-    filePath: newProjectFile(directory),
-    title: 'Pesquisa sintética',
-    researchObjective: '',
-    methodologyNotes: '',
-  });
-  opened.push(project);
-  return project;
-}
-
-function contentFor(project: DialogoProject, code: string): string {
-  const db = openRawDatabase(project.filePath);
-  try {
-    const row = db
-      .prepare('SELECT content_text FROM research_materials WHERE external_code = ?')
-      .get(code) as { content_text: string } | undefined;
-    if (!row) {
-      throw new Error(`Material ${code} não encontrado`);
-    }
-    return row.content_text;
-  } finally {
-    db.close();
-  }
-}
-
-function expectContiguous(text: string, units: ContextUnitView[]): void {
-  expect(units.length).toBeGreaterThan(0);
-  expect(units[0]!.startOffset).toBe(0);
-  expect(units[units.length - 1]!.endOffset).toBe(text.length);
-  units.forEach((unit, index) => {
-    expect(text.slice(unit.startOffset, unit.endOffset)).toBe(unit.excerptText);
-    if (index + 1 < units.length) {
-      expect(unit.endOffset).toBe(units[index + 1]!.startOffset);
-    }
-  });
-  expect(units.map((unit) => unit.excerptText).join('')).toBe(text);
+  return createSyntheticProject(directory, opened);
 }
 
 afterEach(() => {
-  for (const project of opened.splice(0)) {
-    try {
-      project.close();
-    } catch {
-      // Já fechado.
-    }
-  }
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  cleanupTestState(opened, directories);
 });
 
 describe('divisão inicial em Unidades de Contexto', () => {
@@ -79,7 +38,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
       externalCode: 'E01',
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E01');
+    const content = readMaterialContent(project.filePath, 'E01');
 
     expect(units.length).toBe(3);
     expectContiguous(content, units);
@@ -105,8 +64,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
     const directory = tempDir();
     directories.push(directory);
     const project = startProject(directory);
-    const text =
-      'Primeiro parágrafo.\nContinuação do primeiro.\n\nSegundo parágrafo.\n\nTerceiro parágrafo.';
+    const text = SYNTHETIC_PARAGRAPH_TXT;
     const materialPath = writeTxt(directory, 'sem-marcadores.txt', text);
 
     const material = await project.importMaterial({
@@ -114,12 +72,12 @@ describe('divisão inicial em Unidades de Contexto', () => {
       externalCode: 'E01',
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E01');
+    const content = readMaterialContent(project.filePath, 'E01');
 
     expect(units.length).toBe(3);
     expectContiguous(content, units);
-    expect(units[0]!.excerptText).toContain('Primeiro parágrafo.');
-    expect(units[0]!.excerptText).toContain('Continuação do primeiro.');
+    expect(units[0]!.excerptText).toContain('Primeiro parágrafo do relato fictício.');
+    expect(units[0]!.excerptText).toContain('Continuação do primeiro parágrafo.');
     expect(units[1]!.excerptText).toContain('Segundo parágrafo.');
     expect(units[2]!.excerptText).toContain('Terceiro parágrafo.');
     expect(units[0]!.speakerTurnNote).toBe('');
@@ -148,7 +106,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
       answerMarkers: ['Part'],
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E01');
+    const content = readMaterialContent(project.filePath, 'E01');
 
     expect(units.length).toBe(3);
     expectContiguous(content, units);
@@ -156,6 +114,101 @@ describe('divisão inicial em Unidades de Contexto', () => {
     expect(units[1]!.speakerTurnNote).toBe('Mod');
     expect(units[1]!.excerptText).toContain('Foi tranquila e explicativa.');
     expect(units[2]!.excerptText).toContain('Mais tempo de escuta.');
+  });
+
+  it('reconhece os marcadores curtos padrão E: e P:', async () => {
+    const directory = tempDir();
+    directories.push(directory);
+    const project = startProject(directory);
+    const text = [
+      'E01_SINTETICO',
+      '',
+      'E: Como foi a consulta?',
+      'P: Foi tranquila.',
+      '',
+      'E: Algo a melhorar?',
+      'P: Mais tempo de escuta.',
+      '',
+    ].join('\n');
+    const materialPath = writeTxt(directory, 'marcadores-curtos.txt', text);
+
+    const material = await project.importMaterial({
+      filePath: materialPath,
+      externalCode: 'E01',
+    });
+    const units = project.listContextUnits(material.id);
+    const content = readMaterialContent(project.filePath, 'E01');
+
+    expect(units.length).toBe(3);
+    expectContiguous(content, units);
+    expect(units[0]!.speakerTurnNote).toBe('abertura');
+    expect(units[1]!.speakerTurnNote).toBe('E');
+    expect(units[1]!.excerptText.startsWith('E: Como foi a consulta?')).toBe(true);
+    expect(units[1]!.excerptText).toContain('Foi tranquila.');
+    expect(units[2]!.excerptText).toContain('Mais tempo de escuta.');
+  });
+
+  it('grava offsets em pontos de código Unicode, iguais ao length() e ao substr do SQLite', async () => {
+    const directory = tempDir();
+    directories.push(directory);
+    const project = startProject(directory);
+    const text = [
+      'E01_SINTETICO 😀',
+      '',
+      'Entrevistador: Pergunta fictícia?',
+      'Entrevistado: Resposta fictícia 😀.',
+      '',
+    ].join('\n');
+    const materialPath = writeTxt(directory, 'emoji.txt', text);
+
+    const material = await project.importMaterial({
+      filePath: materialPath,
+      externalCode: 'E01',
+    });
+    const units = project.listContextUnits(material.id);
+    const content = readMaterialContent(project.filePath, 'E01');
+
+    expect(material.charLength).toBe(countCodePoints(text));
+    expectContiguous(content, units);
+    expect(units[1]!.startOffset).toBe(
+      countCodePoints(text.slice(0, text.indexOf('Entrevistador:'))),
+    );
+
+    const db = openRawDatabase(project.filePath);
+    try {
+      const lengths = db
+        .prepare(
+          'SELECT char_length, length(content_text) AS sqlite_length FROM research_materials WHERE id = ?',
+        )
+        .get(material.id) as {
+        char_length: number;
+        sqlite_length: number;
+      };
+      expect(lengths.char_length).toBe(lengths.sqlite_length);
+
+      const rows = db
+        .prepare(
+          `SELECT cu.start_offset, cu.end_offset, cu.excerpt_text,
+                  substr(m.content_text, cu.start_offset + 1,
+                         cu.end_offset - cu.start_offset) AS sqlite_slice
+           FROM context_units cu
+           JOIN research_materials m ON m.id = cu.research_material_id
+           WHERE cu.research_material_id = ?
+           ORDER BY cu.sequence_num`,
+        )
+        .all(material.id) as Array<{
+        start_offset: number;
+        end_offset: number;
+        excerpt_text: string;
+        sqlite_slice: string;
+      }>;
+      expect(rows.length).toBe(units.length);
+      for (const row of rows) {
+        expect(row.sqlite_slice).toBe(row.excerpt_text);
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('trata perguntas em negrito no .docx como início de Unidade de Contexto', async () => {
@@ -173,7 +226,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
       externalCode: 'E02',
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E02');
+    const content = readMaterialContent(project.filePath, 'E02');
 
     expect(units.length).toBe(3);
     expectContiguous(content, units);
@@ -197,7 +250,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
       externalCode: 'E01',
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E01');
+    const content = readMaterialContent(project.filePath, 'E01');
 
     expect(units.length).toBe(1);
     expectContiguous(content, units);
@@ -218,7 +271,7 @@ describe('divisão inicial em Unidades de Contexto', () => {
       externalCode: 'E01',
     });
     const units = project.listContextUnits(material.id);
-    const content = contentFor(project, 'E01');
+    const content = readMaterialContent(project.filePath, 'E01');
 
     expect(units.length).toBe(1);
     expectContiguous(content, units);

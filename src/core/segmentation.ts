@@ -1,3 +1,9 @@
+import {
+  codePointOffsetToUtf16,
+  countCodePoints,
+  sliceCodePoints,
+  utf16OffsetToCodePoint,
+} from './normalize';
 import type { TurnMarkers } from './types';
 
 /**
@@ -81,7 +87,7 @@ function speakerNoteAt(
   answer: string[],
 ): string {
   const regex = buildLineRegex([...question, ...answer], 'u');
-  let lineStart = start;
+  let lineStart = codePointOffsetToUtf16(text, start);
   while (lineStart <= text.length) {
     const lineEnd = text.indexOf('\n', lineStart);
     const line = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
@@ -108,7 +114,8 @@ function speakerNoteAt(
 export function proposeContextUnits(input: SegmentationInput): ProposedContextUnit[] {
   const { text, paragraphStarts, boldParagraphStarts } = input;
   const markers = normalizeMarkers(input.markers);
-  if (text.length === 0) {
+  const textLength = countCodePoints(text);
+  if (textLength === 0) {
     return [];
   }
 
@@ -124,7 +131,7 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
     while ((match = turnRegex.exec(text)) !== null) {
       const label = (match[1] ?? '').toLocaleLowerCase('pt-BR');
       if (questionLabels.has(label)) {
-        questionStarts.push(match.index);
+        questionStarts.push(utf16OffsetToCodePoint(text, match.index));
       }
       if (match.index === turnRegex.lastIndex) {
         turnRegex.lastIndex += 1;
@@ -133,31 +140,31 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
   }
 
   const boldStarts = boldParagraphStarts.filter(
-    (offset) => Number.isInteger(offset) && offset >= 0 && offset < text.length,
+    (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
   );
 
   let boundaries = dedupeSorted(
     [...questionStarts, ...boldStarts].filter(
-      (offset) => Number.isInteger(offset) && offset >= 0 && offset < text.length,
+      (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
     ),
   );
 
   if (boundaries.length === 0) {
     boundaries = dedupeSorted(
       paragraphStarts.filter(
-        (offset) => Number.isInteger(offset) && offset >= 0 && offset < text.length,
+        (offset) => Number.isInteger(offset) && offset >= 0 && offset < textLength,
       ),
     );
   }
 
   if (boundaries.length === 0) {
-    return [{ startOffset: 0, endOffset: text.length, speakerTurnNote: '' }];
+    return [{ startOffset: 0, endOffset: textLength, speakerTurnNote: '' }];
   }
 
   let hasIntroduction = false;
   const firstBoundary = boundaries[0]!;
   if (firstBoundary !== 0) {
-    if (text.slice(0, firstBoundary).trim() !== '') {
+    if (sliceCodePoints(text, 0, firstBoundary).trim() !== '') {
       boundaries.unshift(0);
       hasIntroduction = true;
     } else {
@@ -169,7 +176,7 @@ export function proposeContextUnits(input: SegmentationInput): ProposedContextUn
   for (let index = 0; index < boundaries.length; index += 1) {
     const startOffset = boundaries[index]!;
     const endOffset =
-      index + 1 < boundaries.length ? boundaries[index + 1]! : text.length;
+      index + 1 < boundaries.length ? boundaries[index + 1]! : textLength;
     if (endOffset <= startOffset) {
       continue;
     }

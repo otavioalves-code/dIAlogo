@@ -2,7 +2,7 @@ import { existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, readStorageDiagnostics, inTransaction } from './database';
-import { UserFacingError } from './errors';
+import { UserFacingError, MATERIAL_NOT_FOUND_MESSAGE } from './errors';
 import { createId } from './ids';
 import { countCodePoints, sha256Hex } from './normalize';
 import { parseMaterialFile } from './material-parser';
@@ -44,6 +44,11 @@ interface MaterialRow {
 }
 
 const PROJECT_FILE_SUFFIX = '.dialogo.sqlite';
+
+const MATERIAL_SUMMARY_COLUMNS = `
+  m.id, m.external_code, m.title, m.char_length, m.content_sha256, m.imported_at,
+  (SELECT COUNT(*) FROM context_units cu
+    WHERE cu.research_material_id = m.id) AS unit_count`;
 
 function projectFilePath(input: string): string {
   const trimmed = input.trim();
@@ -193,10 +198,7 @@ export class DialogoProject {
   listMaterials(): MaterialSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.external_code, m.title, m.char_length, m.content_sha256,
-                m.imported_at,
-                (SELECT COUNT(*) FROM context_units cu
-                  WHERE cu.research_material_id = m.id) AS unit_count
+        `SELECT ${MATERIAL_SUMMARY_COLUMNS}
          FROM research_materials m
          WHERE m.project_id = ?
          ORDER BY m.imported_at ASC, m.external_code ASC`,
@@ -308,16 +310,13 @@ export class DialogoProject {
   private getMaterial(materialId: string): MaterialSummary {
     const row = this.db
       .prepare(
-        `SELECT m.id, m.external_code, m.title, m.char_length, m.content_sha256,
-                m.imported_at,
-                (SELECT COUNT(*) FROM context_units cu
-                  WHERE cu.research_material_id = m.id) AS unit_count
+        `SELECT ${MATERIAL_SUMMARY_COLUMNS}
          FROM research_materials m
          WHERE m.id = ? AND m.project_id = ?`,
       )
       .get(materialId, this.projectId) as MaterialRow | undefined;
     if (!row) {
-      throw new UserFacingError('Material de Pesquisa não encontrado neste projeto.');
+      throw new UserFacingError(MATERIAL_NOT_FOUND_MESSAGE);
     }
     return materialSummary(row);
   }
@@ -329,7 +328,7 @@ export class DialogoProject {
       )
       .get(materialId, this.projectId);
     if (!row) {
-      throw new UserFacingError('Material de Pesquisa não encontrado neste projeto.');
+      throw new UserFacingError(MATERIAL_NOT_FOUND_MESSAGE);
     }
   }
 

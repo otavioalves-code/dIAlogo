@@ -3,8 +3,6 @@ import { SCHEMA_SQL } from './schema';
 import { UserFacingError } from './errors';
 import type { StorageDiagnostics } from './types';
 
-export { DatabaseSync };
-
 export interface OpenDatabaseOptions {
   /** `true` cria/atualiza o esquema; `false` exige que já seja um projeto dIAlogo. */
   createSchema: boolean;

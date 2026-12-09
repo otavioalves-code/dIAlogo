@@ -29,6 +29,19 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function showError(target: HTMLElement, error: unknown): void {
+  setMessage(target, messageOf(error), 'error');
+}
+
+/** Quantidade de pontos de código Unicode, a mesma unidade dos offsets do SQLite. */
+function countCodePoints(text: string): number {
+  let total = 0;
+  for (const _character of text) {
+    total += 1;
+  }
+  return total;
+}
+
 async function unwrap<T>(promise: Promise<Result<T>>): Promise<T> {
   const result = await promise;
   if (!result.ok) {
@@ -180,7 +193,7 @@ async function loadContext(material: MaterialSummary): Promise<void> {
     );
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
-    setMessage(element('context-message'), messageOf(error), 'error');
+    showError(element('context-message'), error);
   }
 }
 
@@ -285,7 +298,7 @@ async function applyBoundaryMove(
       'success',
     );
   } catch (error) {
-    setMessage(element('context-message'), messageOf(error), 'error');
+    showError(element('context-message'), error);
   }
 }
 
@@ -350,7 +363,7 @@ async function mergePrevious(materialId: string, unitId: string): Promise<void> 
       'success',
     );
   } catch (error) {
-    setMessage(element('context-message'), messageOf(error), 'error');
+    showError(element('context-message'), error);
   }
 }
 
@@ -401,7 +414,7 @@ function offsetFromDomPoint(node: Node, offset: number): number | null {
     const prefix = document.createRange();
     prefix.selectNodeContents(span);
     prefix.setEnd(node, offset);
-    return start + prefix.toString().length;
+    return start + countCodePoints(prefix.toString());
   } catch {
     return null;
   }
@@ -409,7 +422,7 @@ function offsetFromDomPoint(node: Node, offset: number): number | null {
 
 function computeSelectionOffset(): number | null {
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+  if (!selection || selection.rangeCount === 0) {
     return null;
   }
   const range = selection.getRangeAt(0);
@@ -428,7 +441,7 @@ async function splitAtSelection(): Promise<void> {
   if (!materialId || offset === null) {
     setMessage(
       element('context-message'),
-      'Selecione um trecho dentro de uma Unidade de Contexto para separar.',
+      'Clique no ponto do texto onde deseja separar e use “Separar aqui”.',
       'error',
     );
     return;
@@ -443,7 +456,7 @@ async function splitAtSelection(): Promise<void> {
       'success',
     );
   } catch (error) {
-    setMessage(element('context-message'), messageOf(error), 'error');
+    showError(element('context-message'), error);
   }
 }
 
@@ -460,7 +473,7 @@ async function handleCreateProject(): Promise<void> {
     );
     applyWorkspace(state);
   } catch (error) {
-    setMessage(element('welcome-message'), messageOf(error), 'error');
+    showError(element('welcome-message'), error);
   }
 }
 
@@ -472,7 +485,7 @@ async function handleOpenProject(): Promise<void> {
     );
     applyWorkspace(state);
   } catch (error) {
-    setMessage(element('welcome-message'), messageOf(error), 'error');
+    showError(element('welcome-message'), error);
   }
 }
 
@@ -514,7 +527,7 @@ async function handleImport(): Promise<void> {
     await refreshMaterials();
     await refreshNextCode();
   } catch (error) {
-    setMessage(element('import-message'), messageOf(error), 'error');
+    showError(element('import-message'), error);
   } finally {
     button.disabled = !ack.checked;
   }
@@ -574,7 +587,7 @@ async function choosePath(
       element<HTMLInputElement>(inputId).value = chosen;
     }
   } catch (error) {
-    setMessage(element(messageId), messageOf(error), 'error');
+    showError(element(messageId), error);
   }
 }
 
@@ -600,7 +613,7 @@ async function main(): Promise<void> {
       showWelcome();
     }
   } catch (error) {
-    setMessage(element('welcome-message'), messageOf(error), 'error');
+    showError(element('welcome-message'), error);
   }
 }
 

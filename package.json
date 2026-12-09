@@ -10,7 +10,7 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.test.json",
     "lint": "eslint src tests scripts",
-    "test": "npm run build && vitest run",
+    "test": "npm run build && vitest run tests/core && vitest run tests/e2e",
     "test:core": "vitest run tests/core",
     "test:e2e": "npm run build && vitest run tests/e2e"
   },

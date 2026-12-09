@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { IPC_CHANNELS } from '../core/channels';
 import type { DialogoBridge } from '../core/types';
 
 function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -6,25 +7,22 @@ function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const bridge: DialogoBridge = {
-  chooseProjectSavePath: () => invoke('dialogo:choose-project-save'),
-  chooseProjectFile: () => invoke('dialogo:choose-project-file'),
-  chooseMaterialFile: () => invoke('dialogo:choose-material-file'),
-  createProject: (request) => invoke('dialogo:create-project', request),
-  openProject: (filePath) => invoke('dialogo:open-project', filePath),
-  getWorkspace: () => invoke('dialogo:get-workspace'),
-  getStorageDiagnostics: () => invoke('dialogo:storage-diagnostics'),
-  nextExternalCode: () => invoke('dialogo:next-external-code'),
-  importMaterial: (request) => invoke('dialogo:import-material', request),
+  chooseProjectSavePath: () => invoke(IPC_CHANNELS.chooseProjectSave),
+  chooseProjectFile: () => invoke(IPC_CHANNELS.chooseProjectFile),
+  chooseMaterialFile: () => invoke(IPC_CHANNELS.chooseMaterialFile),
+  createProject: (request) => invoke(IPC_CHANNELS.createProject, request),
+  openProject: (filePath) => invoke(IPC_CHANNELS.openProject, filePath),
+  getWorkspace: () => invoke(IPC_CHANNELS.getWorkspace),
+  nextExternalCode: () => invoke(IPC_CHANNELS.nextExternalCode),
+  importMaterial: (request) => invoke(IPC_CHANNELS.importMaterial, request),
   listContextUnits: (materialId) =>
-    invoke('dialogo:list-context-units', materialId),
-  updateContextUnits: (materialId, boundaries) =>
-    invoke('dialogo:update-context-units', materialId, boundaries),
+    invoke(IPC_CHANNELS.listContextUnits, materialId),
   mergeWithPrevious: (materialId, unitId) =>
-    invoke('dialogo:merge-context-unit', materialId, unitId),
+    invoke(IPC_CHANNELS.mergeContextUnit, materialId, unitId),
   splitAt: (materialId, offset) =>
-    invoke('dialogo:split-context-unit', materialId, offset),
+    invoke(IPC_CHANNELS.splitContextUnit, materialId, offset),
   moveBoundary: (materialId, unitId, offset) =>
-    invoke('dialogo:move-context-boundary', materialId, unitId, offset),
+    invoke(IPC_CHANNELS.moveContextBoundary, materialId, unitId, offset),
 };
 
 contextBridge.exposeInMainWorld('dialogo', bridge);

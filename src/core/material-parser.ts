@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
-import { normalizeText } from './normalize';
+import { normalizeText, countCodePoints } from './normalize';
 import { UserFacingError } from './errors';
 
 export interface ParsedMaterial {
@@ -18,6 +18,7 @@ export interface ParsedMaterial {
 export function paragraphStartsFromLines(text: string): number[] {
   const starts: number[] = [];
   let offset = 0;
+  let codePointOffset = 0;
   let previousBlank = true;
 
   while (offset <= text.length) {
@@ -26,12 +27,13 @@ export function paragraphStartsFromLines(text: string): number[] {
     const line = text.slice(offset, end);
     const blank = line.trim() === '';
     if (!blank && previousBlank) {
-      starts.push(offset);
+      starts.push(codePointOffset);
     }
     previousBlank = blank;
     if (newline === -1) {
       break;
     }
+    codePointOffset += countCodePoints(line) + 1;
     offset = newline + 1;
   }
 
@@ -222,7 +224,7 @@ export async function parseDocx(filePath: string): Promise<ParsedMaterial> {
         boldParagraphStarts.push(offset);
       }
     }
-    offset += text.length;
+    offset += countCodePoints(text);
   }
 
   return {
