@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>dIAlogo</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="renderer.js" defer></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div>
+        <h1>dIAlogo</h1>
+        <p class="subtitle">
+          Análise de Conteúdo com protagonismo do pesquisador
+        </p>
+      </div>
+      <div id="project-chip" class="project-chip" hidden>
+        <span id="project-title-chip"></span>
+        <span id="project-path-chip" class="project-path"></span>
+      </div>
+    </header>
+
+    <main>
+      <section id="welcome-screen" data-testid="welcome-screen">
+        <h2>Criar ou abrir um projeto</h2>
+        <p class="hint">
+          O projeto fica em um único arquivo <code>.dialogo.sqlite</code> na pasta
+          que você escolher. Nenhum dado é enviado para servidores do dIAlogo.
+        </p>
+
+        <div class="field">
+          <label for="project-path">Arquivo do projeto (.dialogo.sqlite)</label>
+          <div class="row">
+            <input
+              id="project-path"
+              data-testid="project-path"
+              type="text"
+              placeholder="C:\Users\voce\Documents\minha-pesquisa.dialogo.sqlite"
+              autocomplete="off"
+            />
+            <button
+              id="choose-project-save"
+              data-testid="choose-project-save"
+              type="button"
+              class="secondary"
+            >
+              Escolher onde salvar…
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="project-title">Título da pesquisa</label>
+          <input
+            id="project-title"
+            data-testid="project-title"
+            type="text"
+            placeholder="Ex.: Acolhimento na atenção primária (dados fictícios)"
+          />
+        </div>
+
+        <div class="field">
+          <label for="project-objective">Objetivo da pesquisa</label>
+          <textarea
+            id="project-objective"
+            data-testid="project-objective"
+            rows="2"
+            placeholder="Ex.: Compreender a percepção de participantes fictícios sobre o acolhimento."
+          ></textarea>
+        </div>
+
+        <div class="field">
+          <label for="project-notes">Notas metodológicas</label>
+          <textarea
+            id="project-notes"
+            data-testid="project-notes"
+            rows="2"
+            placeholder="Ex.: Análise de Conteúdo segundo Bardin; material 100% sintético."
+          ></textarea>
+        </div>
+
+        <div class="row">
+          <button id="create-project" data-testid="create-project" type="button">
+            Criar projeto
+          </button>
+          <button
+            id="choose-project-file"
+            data-testid="choose-project-file"
+            type="button"
+            class="secondary"
+          >
+            Escolher arquivo…
+          </button>
+          <button id="open-project" data-testid="open-project" type="button" class="secondary">
+            Abrir projeto existente
+          </button>
+        </div>
+
+        <p
+          id="welcome-message"
+          data-testid="welcome-message"
+          class="message"
+          role="alert"
+          aria-live="polite"
+        ></p>
+      </section>
+
+      <section id="workspace-screen" data-testid="workspace-screen" hidden>
+        <section class="panel project-summary">
+          <h2>Projeto</h2>
+          <p><strong id="summary-title"></strong></p>
+          <p id="summary-objective" class="hint"></p>
+          <p id="summary-notes" class="hint"></p>
+          <p class="file-line">
+            Arquivo local: <code id="summary-path"></code>
+          </p>
+        </section>
+
+        <section
+          class="panel notice"
+          data-testid="anonymization-notice"
+          role="note"
+          aria-labelledby="anonymization-title"
+        >
+          <h2 id="anonymization-title">Aviso obrigatório de anonimização prévia</h2>
+          <p>
+            Antes de importar qualquer Material de Pesquisa, confirme que o texto
+            foi previamente anonimizado: remova nomes, iniciais, cidades,
+            instituições, datas e qualquer outro dado que possa identificar
+            pacientes ou participantes. Esta ferramenta não anonimiza textos
+            automaticamente.
+          </p>
+          <label class="check">
+            <input
+              id="anonymization-ack"
+              data-testid="anonymization-ack"
+              type="checkbox"
+            />
+            Confirmo que o material está anonimizado e que usarei apenas dados
+            fictícios ou sintéticos durante os testes.
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2>Importar Material de Pesquisa</h2>
+          <p class="hint">
+            Formatos aceitos: <code>.txt</code> em UTF-8 e <code>.docx</code>. O
+            texto é normalizado (UTF-8, quebras de linha <code>\n</code> e Unicode
+            NFC) sem alterar o conteúdo.
+          </p>
+
+          <div class="grid2">
+            <div class="field span2">
+              <label for="material-path">Arquivo do material (.txt ou .docx)</label>
+              <div class="row">
+                <input
+                  id="material-path"
+                  data-testid="material-path"
+                  type="text"
+                  placeholder="C:\...\entrevista-sintetica.txt"
+                  autocomplete="off"
+                />
+                <button
+                  id="choose-material-file"
+                  data-testid="choose-material-file"
+                  type="button"
+                  class="secondary"
+                >
+                  Escolher arquivo…
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="material-code">Código sintético</label>
+              <input
+                id="material-code"
+                data-testid="material-code"
+                type="text"
+                placeholder="E01"
+              />
+            </div>
+            <div class="field">
+              <label for="material-title">Título do material (opcional)</label>
+              <input
+                id="material-title"
+                data-testid="material-title"
+                type="text"
+                placeholder="Entrevista fictícia 1"
+              />
+            </div>
+          </div>
+
+          <details class="markers">
+            <summary>Marcadores de turno usados na divisão inicial</summary>
+            <p class="hint">
+              Separe por vírgulas. O aplicativo procura esses rótulos no início da
+              linha para agrupar cada pergunta com a resposta inteira.
+            </p>
+            <div class="field">
+              <label for="question-markers">Marcadores de quem pergunta</label>
+              <input
+                id="question-markers"
+                data-testid="question-markers"
+                type="text"
+                placeholder="Entrevistador(a), Pesquisador(a), E"
+              />
+            </div>
+            <div class="field">
+              <label for="answer-markers">Marcadores de quem responde</label>
+              <input
+                id="answer-markers"
+                data-testid="answer-markers"
+                type="text"
+                placeholder="Entrevistado(a), Participante, P"
+              />
+            </div>
+          </details>
+
+          <button id="import-material" data-testid="import-material" type="button" disabled>
+            Importar material
+          </button>
+          <p
+            id="import-message"
+            data-testid="import-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </section>
+
+        <section class="panel">
+          <h2>Materiais do projeto</h2>
+          <p id="materials-empty" class="hint">Nenhum material importado ainda.</p>
+          <table class="materials">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Título</th>
+                <th>Caracteres</th>
+                <th>SHA-256</th>
+                <th>Unidades de Contexto</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+            <tbody id="materials-body" data-testid="materials-body"></tbody>
+          </table>
+          <p
+            id="materials-message"
+            data-testid="materials-message"
+            class="message"
+            role="alert"
+            aria-live="polite"
+          ></p>
+        </section>
+
+        <section id="context-panel" class="panel" hidden>
+          <h2>Dividir em Unidades de Contexto</h2>
+          <p id="context-material-label" class="context-material"></p>
+          <div class="toolbar">
+            <button
+              id="split-selection"
+              data-testid="split-selection"
+              type="button"
+              disabled
+            >
+              Separar aqui
+            </button>
+            <button id="reload-units" data-testid="reload-units" type="button" class="secondary">
+              Recarregar
+            </button>
+            <span class="toolbar-hint">
+              Arraste a divisória entre dois blocos para movê-la, ou clique no
+              ponto desejado do texto e use “Separar aqui”.
+            </span>
+          </div>
+          <p
+            id="context-message"
+            data-testid="context-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <div id="context-units" data-testid="context-units"></div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

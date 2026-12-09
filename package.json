@@ -1,0 +1,40 @@
+{
+  "name": "dialogo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "dIAlogo — aplicativo desktop local de Análise de Conteúdo com protagonismo do pesquisador",
+  "main": "dist/main/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.test.json",
+    "lint": "eslint src tests scripts",
+    "test": "npm run build && vitest run tests/core && vitest run tests/e2e",
+    "test:core": "vitest run tests/core",
+    "test:e2e": "npm run build && vitest run tests/e2e"
+  },
+  "keywords": [
+    "analise-de-conteudo",
+    "bardin",
+    "pesquisa-qualitativa",
+    "electron"
+  ],
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "docx": "^9.16.2",
+    "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "playwright": "^1.65.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "jszip": "^3.10.2"
+  }
+}

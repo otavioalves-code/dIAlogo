@@ -1,0 +1,28 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { IPC_CHANNELS } from '../core/channels';
+import type { DialogoBridge } from '../core/types';
+
+function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<T>;
+}
+
+const bridge: DialogoBridge = {
+  chooseProjectSavePath: () => invoke(IPC_CHANNELS.chooseProjectSave),
+  chooseProjectFile: () => invoke(IPC_CHANNELS.chooseProjectFile),
+  chooseMaterialFile: () => invoke(IPC_CHANNELS.chooseMaterialFile),
+  createProject: (request) => invoke(IPC_CHANNELS.createProject, request),
+  openProject: (filePath) => invoke(IPC_CHANNELS.openProject, filePath),
+  getWorkspace: () => invoke(IPC_CHANNELS.getWorkspace),
+  nextExternalCode: () => invoke(IPC_CHANNELS.nextExternalCode),
+  importMaterial: (request) => invoke(IPC_CHANNELS.importMaterial, request),
+  listContextUnits: (materialId) =>
+    invoke(IPC_CHANNELS.listContextUnits, materialId),
+  mergeWithPrevious: (materialId, unitId) =>
+    invoke(IPC_CHANNELS.mergeContextUnit, materialId, unitId),
+  splitAt: (materialId, offset) =>
+    invoke(IPC_CHANNELS.splitContextUnit, materialId, offset),
+  moveBoundary: (materialId, unitId, offset) =>
+    invoke(IPC_CHANNELS.moveContextBoundary, materialId, unitId, offset),
+};
+
+contextBridge.exposeInMainWorld('dialogo', bridge);
