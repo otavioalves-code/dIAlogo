@@ -648,4 +648,106 @@ describe('janela Electron ponta a ponta', () => {
       db.close();
     }
   });
+
+  it('registra a ocorrência desambiguada escolhida pelas âncoras', async () => {
+    const repeatedContent = [
+      'repete aqui.',
+      'Outra frase sintética.',
+      'repete aqui.',
+      'E04_SINTETICO',
+      '',
+    ].join('\n');
+    const repeatedPath = writeTxt(directory, 'relato-repetido.txt', repeatedContent);
+
+    const { app, page } = await launch({
+      env: { DIALOGO_AI_SIMULATOR: '1' },
+      userDataDir: generationUserData,
+    });
+
+    await page.getByTestId('project-path').fill(generationProjectFile);
+    await page.getByTestId('open-project').click();
+    await page.waitForSelector('[data-testid="workspace-screen"]', {
+      state: 'visible',
+    });
+    await page.getByTestId('anonymization-ack').check();
+    await page.getByTestId('material-path').fill(repeatedPath);
+    await page.getByTestId('material-code').fill('E04_SINTETICO');
+    await page.getByTestId('material-title').fill('Relato com repetição');
+    await page.getByTestId('import-material').click();
+    await page.waitForSelector('[data-testid="material-code-E04_SINTETICO"]');
+
+    const materialValue = await page.$$eval(
+      '[data-testid="generation-material"] option',
+      (options) =>
+        (options.find(
+          (option) =>
+            option instanceof HTMLOptionElement &&
+            option.textContent?.includes('E04_SINTETICO') === true,
+        ) as HTMLOptionElement | undefined)?.value ?? '',
+    );
+    expect(materialValue).not.toBe('');
+    await page.getByTestId('generation-material').selectOption(materialValue);
+    await page.getByTestId('ai-provider').selectOption('local');
+    await page.getByTestId('ai-model').fill('modelo-simulado-e2e');
+    await page
+      .getByTestId('ai-base-url')
+      .fill('http://localhost:11434/v1');
+    await page.getByTestId('ai-batch-size').selectOption('5');
+    await page.getByTestId('generate-suggestions').click();
+
+    await page.waitForSelector('[data-testid="generation-summary"]', {
+      state: 'visible',
+      timeout: 30000,
+    });
+    expect(await page.getByTestId('summary-material').textContent()).toContain(
+      'E04_SINTETICO',
+    );
+    expect(await page.getByTestId('summary-contexts').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-suggestions').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-quarantine').textContent()).toBe('0');
+
+    await app.close();
+
+    const db = openRawDatabase(generationProjectFile);
+    try {
+      const material = db
+        .prepare(
+          'SELECT id, content_text FROM research_materials WHERE external_code = ?',
+        )
+        .get('E04_SINTETICO') as
+        | { id: string; content_text: string }
+        | undefined;
+      expect(material).toBeTruthy();
+      if (!material) {
+        throw new Error('Material E04_SINTETICO não persistido');
+      }
+
+      const suggestion = db
+        .prepare(
+          `SELECT ru.start_offset, ru.end_offset, ru.verbatim_text
+           FROM registration_units ru
+           JOIN ai_suggestions s ON s.registration_unit_id = ru.id
+           WHERE ru.research_material_id = ?`,
+        )
+        .get(material.id) as
+        | { start_offset: number; end_offset: number; verbatim_text: string }
+        | undefined;
+      expect(suggestion).toBeTruthy();
+      if (!suggestion) {
+        throw new Error('Sugestão desambiguada não persistida');
+      }
+
+      const first = material.content_text.indexOf('repete aqui.');
+      const second = material.content_text.indexOf('repete aqui.', first + 1);
+      expect(second).toBeGreaterThan(first);
+      expect(suggestion.verbatim_text).toBe('repete aqui.');
+      expect(suggestion.start_offset).toBe(second);
+      expect(suggestion.end_offset).toBe(second + 'repete aqui.'.length);
+      expect(material.content_text.slice(second, second + 'repete aqui.'.length)).toBe(
+        suggestion.verbatim_text,
+      );
+    } finally {
+      db.close();
+    }
+  });
 });

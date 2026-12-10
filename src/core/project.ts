@@ -381,7 +381,6 @@ export class DialogoProject {
     client: AiClient,
     onProgress?: (progress: GenerationProgress) => void,
   ): Promise<GenerationSummary> {
-    this.assertMaterial(request.materialId);
     return generateSuggestions(this.db, this.projectId, request, {
       client,
       onProgress,

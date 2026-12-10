@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS generation_runs (
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
     batch_size INTEGER NOT NULL CHECK (batch_size BETWEEN 1 AND 5),
+    batch_count INTEGER NOT NULL DEFAULT 0 CHECK (batch_count >= 0),
     status TEXT NOT NULL CHECK (status IN ('em_andamento', 'concluida', 'falhou')),
     contexts_analyzed INTEGER NOT NULL DEFAULT 0 CHECK (contexts_analyzed >= 0),
     suggestions_count INTEGER NOT NULL DEFAULT 0 CHECK (suggestions_count >= 0),

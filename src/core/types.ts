@@ -226,9 +226,6 @@ export interface DialogoBridge {
   generateSuggestions(
     request: GenerateSuggestionsRequest,
   ): Promise<Result<GenerationSummary>>;
-  getLastGenerationSummary(
-    materialId: string,
-  ): Promise<Result<GenerationSummary | null>>;
   listQuarantine(
     materialId: string,
   ): Promise<Result<QuarantineEntryView[]>>;

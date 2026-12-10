@@ -26,10 +26,14 @@ afterEach(() => {
   cleanupTestState(opened, directories);
 });
 
-async function importedProject(): Promise<{
+async function importedProject(
+  content = SYNTHETIC_TXT,
+  externalCode = 'E01_SINTETICO',
+): Promise<{
   project: DialogoProject;
   materialId: string;
   units: ContextUnitView[];
+  materialText: string;
 }> {
   const directory = tempDir();
   directories.push(directory);
@@ -37,15 +41,16 @@ async function importedProject(): Promise<{
     researchObjective: 'Compreender o acolhimento em um serviço fictício.',
     methodologyNotes: 'Análise de Conteúdo segundo Bardin.',
   });
-  const materialPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
+  const materialPath = writeTxt(directory, 'entrevista.txt', content);
   const material = await project.importMaterial({
     filePath: materialPath,
-    externalCode: 'E01_SINTETICO',
+    externalCode,
   });
   return {
     project,
     materialId: material.id,
     units: project.listContextUnits(material.id),
+    materialText: content,
   };
 }
 
@@ -147,6 +152,8 @@ function runSql(
 interface GeneratedRow {
   registration_id: string;
   verbatim_text: string;
+  start_offset: number;
+  end_offset: number;
   created_by: string;
   review_status: string;
   decision_status: string;
@@ -159,7 +166,8 @@ interface GeneratedRow {
 function generatedRows(projectFile: string): GeneratedRow[] {
   return rows<GeneratedRow>(
     projectFile,
-    `SELECT ru.id AS registration_id, ru.verbatim_text, ru.created_by,
+    `SELECT ru.id AS registration_id, ru.verbatim_text,
+            ru.start_offset, ru.end_offset, ru.created_by,
             ru.review_status, s.decision_status, s.proposed_code_name,
             s.proposed_category_name, s.proposed_subcategory_name, s.model_name
      FROM registration_units ru
@@ -228,6 +236,63 @@ describe('geração de sugestões (pipeline Bardin completo)', () => {
     });
     expect(quarantine[0]?.reasonLabel).toContain('Paráfrase');
     expect(quarantine[0]?.proposedText).toContain('Trecho reformulado');
+  });
+
+  it('grava a ocorrência correta quando a citação repetida tem âncoras', async () => {
+    const repeatedContent =
+      'repete aqui.\nOutra frase sintética.\nrepete aqui.\nE05_SINTETICO\n';
+    const { project, materialId, units, materialText } = await importedProject(
+      repeatedContent,
+      'E05_SINTETICO',
+    );
+    expect(units).toHaveLength(1);
+    const first = materialText.indexOf('repete aqui.');
+    const second = materialText.indexOf('repete aqui.', first + 1);
+    expect(second).toBeGreaterThan(first);
+    const { client } = scripted((_input, _call, promptUnits) =>
+      extractionResponse(promptUnits, [
+        candidateFor(promptUnits[0]!, {
+          verbatim_quote: 'repete aqui.',
+          prefix_anchor: 'Outra frase sintética.\n',
+          suffix_anchor: '\nE05_SINTETICO',
+        }),
+      ]),
+    );
+
+    const summary = await project.generateSuggestions(
+      request(materialId),
+      client,
+    );
+
+    expect(summary).toMatchObject({ suggestionsCount: 1, quarantineCount: 0 });
+    const generated = generatedRows(project.filePath);
+    expect(generated).toHaveLength(1);
+    expect(generated[0]?.verbatim_text).toBe('repete aqui.');
+    expect(generated[0]?.start_offset).toBe(second);
+    expect(generated[0]?.end_offset).toBe(second + 'repete aqui.'.length);
+  });
+
+  it('mantém citação repetida sem âncoras suficientes em quarentena', async () => {
+    const repeatedContent =
+      'repete aqui.\nOutra frase sintética.\nrepete aqui.\nE05_SINTETICO\n';
+    const { project, materialId } = await importedProject(
+      repeatedContent,
+      'E05_SINTETICO',
+    );
+    const { client } = scripted((_input, _call, promptUnits) =>
+      extractionResponse(promptUnits, [
+        candidateFor(promptUnits[0]!, { verbatim_quote: 'repete aqui.' }),
+      ]),
+    );
+
+    const summary = await project.generateSuggestions(
+      request(materialId),
+      client,
+    );
+
+    expect(summary).toMatchObject({ suggestionsCount: 0, quarantineCount: 1 });
+    const quarantine = project.listQuarantine(materialId);
+    expect(quarantine[0]?.reason).toBe('QUARANTINED_AMBIGUOUS');
   });
 
   it('aceita candidate_units vazio como resposta válida, sem quarentena', async () => {
@@ -314,7 +379,7 @@ describe('geração de sugestões (pipeline Bardin completo)', () => {
 
     expect(calls).toHaveLength(2);
     expect(summary).toMatchObject({
-      contextsAnalyzed: 3,
+      contextsAnalyzed: 0,
       suggestionsCount: 0,
       quarantineCount: 3,
     });
@@ -324,6 +389,55 @@ describe('geração de sugestões (pipeline Bardin completo)', () => {
       quarantine.every((entry) => entry.reason === 'INVALID_RESPONSE'),
     ).toBe(true);
     expect(quarantine[0]?.reasonLabel).toContain('Resposta inválida');
+  });
+
+  it('conta apenas contextos confirmados quando faltam ids no lote', async () => {
+    const { project, materialId } = await importedProject();
+    const { client } = scripted((_input, _call, units) =>
+      extractionResponse(units.slice(0, -1), []),
+    );
+
+    const summary = await project.generateSuggestions(
+      request(materialId),
+      client,
+    );
+
+    expect(summary).toMatchObject({
+      contextsAnalyzed: 2,
+      suggestionsCount: 0,
+      quarantineCount: 3,
+    });
+  });
+
+  it('mantém resposta inventada longa em quarentena como JSON válido', async () => {
+    const { project, materialId } = await importedProject();
+    const longInvalidResponse = `"${'resposta inventada com aspas\n'.repeat(300)}`;
+    expect(longInvalidResponse.length).toBeGreaterThan(6000);
+    const { client, calls } = scripted(() => longInvalidResponse);
+
+    const summary = await project.generateSuggestions(
+      request(materialId),
+      client,
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(summary).toMatchObject({
+      batches: 1,
+      contextsAnalyzed: 0,
+      suggestionsCount: 0,
+      quarantineCount: 3,
+    });
+    const quarantine = project.listQuarantine(materialId);
+    expect(quarantine).toHaveLength(3);
+    expect(quarantine.every((entry) => entry.reason === 'INVALID_RESPONSE')).toBe(
+      true,
+    );
+    expect(quarantine.every((entry) => entry.proposedText.length > 0)).toBe(true);
+    const runs = rows<{ status: string }>(
+      project.filePath,
+      'SELECT status FROM generation_runs',
+    );
+    expect(runs).toEqual([{ status: 'concluida' }]);
   });
 
   it('separa um candidato com campo extra em quarentena e mantém os válidos', async () => {

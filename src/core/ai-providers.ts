@@ -1,10 +1,10 @@
 import { UserFacingError } from './errors';
 import { SimulatorAiClient } from './ai-simulator';
 import { providerJsonSchema } from './ai-schema';
+import { defaultBaseUrl } from './ai-catalog';
 import type {
   AiClient,
   AiCompletionRequest,
-  AiPreferences,
   AiProviderKind,
 } from './types';
 
@@ -13,42 +13,15 @@ import type {
  * Nenhuma chamada acontece no renderer e nenhuma chave é registrada em log.
  */
 
-export const AI_PROVIDER_LABELS: Record<AiProviderKind, string> = {
-  openai: 'OpenAI',
-  gemini: 'Google Gemini',
-  anthropic: 'Anthropic',
-  local: 'Modelo local compatível com OpenAI',
-};
-
-const DEFAULT_BASE_URLS: Record<AiProviderKind, string> = {
-  openai: 'https://api.openai.com/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta',
-  anthropic: 'https://api.anthropic.com/v1',
-  local: 'http://localhost:11434/v1',
-};
-
-const DEFAULT_MODELS: Record<AiProviderKind, string> = {
-  openai: 'gpt-4.1-mini',
-  gemini: 'gemini-2.5-flash',
-  anthropic: 'claude-sonnet-4-5',
-  local: 'modelo-local',
-};
-
-export function defaultBaseUrl(provider: AiProviderKind): string {
-  return DEFAULT_BASE_URLS[provider];
-}
-
-export function defaultModel(provider: AiProviderKind): string {
-  return DEFAULT_MODELS[provider];
-}
-
-export function defaultAiPreferences(provider: AiProviderKind): AiPreferences {
-  return {
-    provider,
-    model: defaultModel(provider),
-    baseUrl: defaultBaseUrl(provider),
-  };
-}
+export {
+  AI_PROVIDER_DEFAULTS,
+  AI_PROVIDER_KINDS,
+  AI_PROVIDER_LABELS,
+  defaultAiPreferences,
+  defaultBaseUrl,
+  defaultModel,
+  isAiProvider,
+} from './ai-catalog';
 
 export function normalizeBaseUrl(
   provider: AiProviderKind,
@@ -76,14 +49,6 @@ export function normalizeBaseUrl(
   return candidate.replace(/\/+$/, '');
 }
 
-function schemaForProvider(
-  schema: Record<string, unknown>,
-): Record<string, unknown> {
-  const copy = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
-  delete copy.$schema;
-  return copy;
-}
-
 export interface ProviderHttpRequest {
   url: string;
   method: 'POST';
@@ -99,7 +64,7 @@ export function buildProviderHttpRequest(
   request: AiCompletionRequest,
 ): ProviderHttpRequest {
   const baseUrl = normalizeBaseUrl(request.provider, request.baseUrl);
-  const schema = schemaForProvider(request.schema);
+  const schema = providerJsonSchema(request.schema);
   const apiKey = request.apiKey.trim();
 
   if (request.provider === 'openai' || request.provider === 'local') {
@@ -328,5 +293,3 @@ export function createAiClient(): AiClient {
   }
   return new HttpAiClient();
 }
-
-export { providerJsonSchema };

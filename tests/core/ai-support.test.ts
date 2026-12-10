@@ -206,8 +206,6 @@ describe('prompt Bardin e isolamento XML (camadas 1 e 2)', () => {
   const prompt = buildExtractionPrompt({
     materialExternalCode: 'E01_SINTETICO',
     materialTitle: 'Entrevista fictícia',
-    researchObjective: 'Compreender o acolhimento.',
-    methodologyNotes: 'Análise de Conteúdo segundo Bardin.',
     contextUnits: [
       {
         id: 'cu-1',
@@ -232,6 +230,13 @@ describe('prompt Bardin e isolamento XML (camadas 1 e 2)', () => {
       '&lt;script&gt;alert(1)&lt;/script&gt; e &amp; símbolos.',
     );
     expect(prompt.userPrompt).not.toContain('<script>');
+  });
+
+  it('não envia objetivo da pesquisa nem notas metodológicas do projeto', () => {
+    expect(prompt.userPrompt).not.toContain('objetivo_da_pesquisa');
+    expect(prompt.userPrompt).not.toContain('notas_metodologicas');
+    expect(prompt.userPrompt).not.toContain('Compreender o acolhimento.');
+    expect(prompt.userPrompt).not.toContain('Análise de Conteúdo segundo Bardin.');
   });
 
   it('inclui o livro de códigos opcional sem impedir descobertas indutivas', () => {

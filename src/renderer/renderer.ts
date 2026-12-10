@@ -14,35 +14,17 @@ import type {
   WorkspaceState,
 } from '../core/types';
 import { countCodePoints } from '../core/text-offsets';
+import {
+  AI_PROVIDER_DEFAULTS,
+  AI_PROVIDER_KINDS,
+  AI_PROVIDER_LABELS,
+} from '../core/ai-catalog';
 
 declare global {
   interface Window {
     dialogo?: DialogoBridge;
   }
 }
-
-const AI_PROVIDER_LABELS: Record<AiProviderKind, string> = {
-  openai: 'OpenAI',
-  gemini: 'Google Gemini',
-  anthropic: 'Anthropic',
-  local: 'Modelo local',
-};
-
-const AI_PROVIDER_DEFAULTS: Record<
-  AiProviderKind,
-  { model: string; baseUrl: string }
-> = {
-  openai: { model: 'gpt-4.1-mini', baseUrl: 'https://api.openai.com/v1' },
-  gemini: {
-    model: 'gemini-2.5-flash',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-  },
-  anthropic: {
-    model: 'claude-sonnet-4-5',
-    baseUrl: 'https://api.anthropic.com/v1',
-  },
-  local: { model: 'modelo-local', baseUrl: 'http://localhost:11434/v1' },
-};
 
 let api: DialogoBridge;
 let currentMaterialId: string | null = null;
@@ -299,6 +281,10 @@ function markReplacementCheckbox(checked: boolean): void {
   element<HTMLInputElement>('replace-pending').checked = checked;
 }
 
+function updateClearKeyState(): void {
+  element<HTMLButtonElement>('clear-ai-key').disabled = !hasStoredKey;
+}
+
 function applyAiSettings(settings: AiSettingsView): void {
   hasStoredKey = settings.hasStoredKey;
   simulatorMode = settings.simulator;
@@ -306,6 +292,7 @@ function applyAiSettings(settings: AiSettingsView): void {
   element<HTMLInputElement>('ai-model').value = settings.model;
   element<HTMLInputElement>('ai-base-url').value = settings.baseUrl;
   element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
+  updateClearKeyState();
   const parts: string[] = [];
   if (settings.warning) {
     parts.push(settings.warning);
@@ -383,8 +370,25 @@ function handleProviderChange(): void {
   const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
   applyProviderDefaults(provider);
   hasStoredKey = false;
+  updateClearKeyState();
   setMessage(element('ai-settings-message'), '', null);
   void refreshStoredKeyState(provider);
+}
+
+async function handleClearAiKey(): Promise<void> {
+  const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
+  try {
+    const settings = await unwrap(api.clearAiKey(provider));
+    applyAiSettings(settings);
+    element<HTMLInputElement>('ai-remember-key').checked = false;
+    setMessage(
+      element('ai-settings-message'),
+      'Chave guardada removida deste computador para este provedor.',
+      'success',
+    );
+  } catch (error) {
+    showError(element('ai-settings-message'), error);
+  }
 }
 
 async function refreshStoredKeyState(provider: AiProviderKind): Promise<void> {
@@ -393,6 +397,7 @@ async function refreshStoredKeyState(provider: AiProviderKind): Promise<void> {
     if (settings.provider === provider) {
       hasStoredKey = settings.hasStoredKey;
       element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
+      updateClearKeyState();
       if (settings.hasStoredKey) {
         element('ai-settings-message').textContent =
           'Há uma chave guardada para este provedor. Deixe o campo em branco para usá-la.';
@@ -461,7 +466,7 @@ async function handleGenerateSuggestions(): Promise<void> {
   if (!simulatorMode && provider !== 'local' && !typedKey && !hasStoredKey) {
     setMessage(
       element('ai-message'),
-      'Informe a chave de API deste provedor ou escolha um modelo local.',
+      'Informe a chave de API do provedor escolhido antes de gerar as sugestões.',
       'error',
     );
     return;
@@ -1054,6 +1059,9 @@ function wireEvents(): void {
   element('save-ai-settings').addEventListener('click', () => {
     void handleSaveAiSettings();
   });
+  element('clear-ai-key').addEventListener('click', () => {
+    void handleClearAiKey();
+  });
   element('generate-suggestions').addEventListener('click', () => {
     void handleGenerateSuggestions();
   });
@@ -1083,6 +1091,17 @@ async function choosePath(
   }
 }
 
+function populateAiProviders(): void {
+  const select = element<HTMLSelectElement>('ai-provider');
+  select.replaceChildren();
+  for (const provider of AI_PROVIDER_KINDS) {
+    const option = document.createElement('option');
+    option.value = provider;
+    option.textContent = AI_PROVIDER_LABELS[provider];
+    select.append(option);
+  }
+}
+
 async function main(): Promise<void> {
   if (!window.dialogo) {
     const welcome = document.getElementById('welcome-screen');
@@ -1094,6 +1113,7 @@ async function main(): Promise<void> {
   }
 
   api = window.dialogo;
+  populateAiProviders();
   wireEvents();
   api.onGenerationProgress(handleGenerationProgress);
   updateSelectionState();

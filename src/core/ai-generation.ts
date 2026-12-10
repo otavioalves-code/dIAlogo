@@ -24,7 +24,7 @@ import {
   createPromptSuffix,
   type ExtractionPrompt,
 } from './ai-prompt';
-import { defaultBaseUrl } from './ai-providers';
+import { defaultBaseUrl, isAiProvider } from './ai-providers';
 import type {
   AiCandidateUnit,
   AiClient,
@@ -38,15 +38,11 @@ import type {
   QuarantineEntryView,
 } from './types';
 
-const PROVIDERS: AiProviderKind[] = ['openai', 'gemini', 'anthropic', 'local'];
-
 interface MaterialContextRow {
   id: string;
   external_code: string;
   title: string;
   content_text: string;
-  research_objective: string;
-  methodology_notes: string;
 }
 
 interface ContextUnitRow {
@@ -63,6 +59,7 @@ interface GenerationRunRow {
   provider: string;
   model: string;
   batch_size: number;
+  batch_count: number;
   status: string;
   contexts_analyzed: number;
   suggestions_count: number;
@@ -83,9 +80,12 @@ interface Evaluation {
   structureError: string | null;
   candidates: EvaluatedCandidate[];
   invalidCandidates: InvalidCandidate[];
+  /** Unidades confirmadas em `analyzed_context_unit_ids`. */
+  analyzedCount: number;
 }
 
 interface BatchCounts {
+  analyzed: number;
   saved: number;
   quarantined: number;
 }
@@ -97,10 +97,8 @@ function assertMaterial(
 ): MaterialContextRow {
   const row = db
     .prepare(
-      `SELECT m.id, m.external_code, m.title, m.content_text,
-              p.research_objective, p.methodology_notes
+      `SELECT m.id, m.external_code, m.title, m.content_text
        FROM research_materials m
-       JOIN projects p ON p.id = m.project_id
        WHERE m.id = ? AND m.project_id = ?`,
     )
     .get(materialId, projectId) as MaterialContextRow | undefined;
@@ -235,11 +233,21 @@ function truncate(value: string, max: number): string {
 }
 
 function safeJson(value: unknown, max = 6000): string {
+  let serialized: string;
   try {
-    return truncate(JSON.stringify(value), max);
+    serialized = JSON.stringify(value);
   } catch {
     return JSON.stringify({ erro: 'Não foi possível serializar o conteúdo.' });
   }
+  if (serialized.length <= max) {
+    return serialized;
+  }
+  // Nunca cortar o JSON pronto: `quarantined_suggestions` exige JSON válido.
+  // O payload de fallback mantém uma prévia segura do conteúdo original.
+  return JSON.stringify({
+    truncado: true,
+    previa: truncate(serialized, max),
+  });
 }
 
 function evaluateResponse(
@@ -257,6 +265,7 @@ function evaluateResponse(
       structureError: parsed.topLevelError,
       candidates: [],
       invalidCandidates: [],
+      analyzedCount: 0,
     };
   }
 
@@ -295,6 +304,7 @@ function evaluateResponse(
     structureError,
     candidates,
     invalidCandidates: parsed.invalidCandidates,
+    analyzedCount: expectedIds.filter((id) => analyzed.has(id)).length,
   };
 }
 
@@ -455,7 +465,11 @@ function processEvaluation(
         batch_context_unit_ids: batchUnits.map((item) => item.id),
       });
     }
-    return { saved: 0, quarantined: batchUnits.length };
+    return {
+      analyzed: evaluation.analyzedCount,
+      saved: 0,
+      quarantined: batchUnits.length,
+    };
   }
 
   let saved = 0;
@@ -538,7 +552,7 @@ function processEvaluation(
     }
   }
 
-  return { saved, quarantined };
+  return { analyzed: evaluation.analyzedCount, saved, quarantined };
 }
 
 function updateRunCounts(
@@ -562,9 +576,9 @@ function readSummary(
 ): GenerationSummary {
   const row = db
     .prepare(
-      `SELECT g.id, g.material_id, g.provider, g.model, g.batch_size, g.status,
-              g.contexts_analyzed, g.suggestions_count, g.quarantine_count,
-              g.started_at, g.finished_at, m.external_code,
+      `SELECT g.id, g.material_id, g.provider, g.model, g.batch_size,
+              g.batch_count, g.status, g.contexts_analyzed, g.suggestions_count,
+              g.quarantine_count, g.started_at, g.finished_at, m.external_code,
               m.title AS material_title
        FROM generation_runs g
        JOIN research_materials m ON m.id = g.material_id
@@ -582,7 +596,7 @@ function readSummary(
     provider: row.provider as AiProviderKind,
     model: String(row.model),
     batchSize: Number(row.batch_size),
-    batches: Math.ceil(Number(row.contexts_analyzed) / Number(row.batch_size)),
+    batches: Number(row.batch_count),
     contextsAnalyzed: Number(row.contexts_analyzed),
     suggestionsCount: Number(row.suggestions_count),
     quarantineCount: Number(row.quarantine_count),
@@ -697,7 +711,7 @@ export async function generateSuggestions(
   request: GenerateSuggestionsRequest,
   options: GenerateSuggestionsOptions,
 ): Promise<GenerationSummary> {
-  if (!PROVIDERS.includes(request.provider)) {
+  if (!isAiProvider(request.provider)) {
     throw new UserFacingError('Escolha um provedor de IA válido.');
   }
   if (!request.model.trim()) {
@@ -732,11 +746,13 @@ export async function generateSuggestions(
   }
 
   const materialText = readMaterialText(db, request.materialId);
+  const batches = chunkUnits(units, request.batchSize);
   const runId = createId();
   db.prepare(
     `INSERT INTO generation_runs
-       (id, project_id, material_id, provider, model, batch_size, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'em_andamento')`,
+       (id, project_id, material_id, provider, model, batch_size, batch_count,
+        status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'em_andamento')`,
   ).run(
     runId,
     projectId,
@@ -744,9 +760,9 @@ export async function generateSuggestions(
     request.provider,
     request.model.trim(),
     request.batchSize,
+    batches.length,
   );
 
-  const batches = chunkUnits(units, request.batchSize);
   const codebook = readCodebook(db, projectId, request.codebook);
   const completion: Omit<AiCompletionRequest, 'userPrompt'> = {
     systemPrompt: '',
@@ -783,8 +799,6 @@ export async function generateSuggestions(
       const prompt = buildExtractionPrompt({
         materialExternalCode: material.external_code,
         materialTitle: material.title,
-        researchObjective: material.research_objective,
-        methodologyNotes: material.methodology_notes,
         contextUnits: batch.map((unit) => ({
           id: unit.id,
           displayId: displayContextUnitId(unit.sequence_num),
@@ -829,7 +843,7 @@ export async function generateSuggestions(
         evaluation,
         seen,
       );
-      contextsAnalyzed += batch.length;
+      contextsAnalyzed += counts.analyzed;
       suggestionsCount += counts.saved;
       quarantineCount += counts.quarantined;
       updateRunCounts(

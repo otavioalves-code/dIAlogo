@@ -261,8 +261,8 @@
         <section id="ai-panel" class="panel">
           <h2>Gerar sugestões com IA (etapa 4)</h2>
           <p class="hint">
-            Somente o material selecionado será enviado ao provedor escolhido. O
-            texto continua no seu computador; o dIAlogo não usa servidores
+            Somente o texto, o código e o título do material selecionado serão
+            enviados ao provedor escolhido. Nada é enviado para servidores
             próprios. Use apenas dados fictícios, sintéticos ou anonimizados.
           </p>
 
@@ -273,12 +273,7 @@
             </div>
             <div class="field">
               <label for="ai-provider">Provedor de IA</label>
-              <select id="ai-provider" data-testid="ai-provider">
-                <option value="openai">OpenAI</option>
-                <option value="gemini">Google Gemini</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="local">Modelo local compatível com OpenAI</option>
-              </select>
+              <select id="ai-provider" data-testid="ai-provider"></select>
             </div>
             <div class="field">
               <label for="ai-model">Modelo</label>
@@ -355,6 +350,15 @@
               class="secondary"
             >
               Salvar configuração
+            </button>
+            <button
+              id="clear-ai-key"
+              data-testid="clear-ai-key"
+              type="button"
+              class="secondary"
+              disabled
+            >
+              Limpar chave guardada deste provedor
             </button>
             <button id="generate-suggestions" data-testid="generate-suggestions" type="button">
               Gerar sugestões

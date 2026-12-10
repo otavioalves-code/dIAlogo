@@ -1,6 +1,5 @@
 import type { AiCandidateUnit } from './types';
 import {
-  codePointOffsetToUtf16,
   countCodePoints,
   sliceCodePoints,
   utf16OffsetToCodePoint,
@@ -373,22 +372,5 @@ export function alignCandidate(
     endOffset,
     verbatimText,
     dice,
-  };
-}
-
-/** Utilitário usado apenas em diagnóstico e testes. */
-export function offsetOfQuote(
-  materialText: string,
-  quote: string,
-  fromCodePoint = 0,
-): { startOffset: number; endOffset: number } | null {
-  const utf16Start = codePointOffsetToUtf16(materialText, fromCodePoint);
-  const found = materialText.indexOf(quote, utf16Start);
-  if (found === -1) {
-    return null;
-  }
-  return {
-    startOffset: utf16OffsetToCodePoint(materialText, found),
-    endOffset: utf16OffsetToCodePoint(materialText, found + quote.length),
   };
 }

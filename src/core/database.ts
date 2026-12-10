@@ -14,6 +14,35 @@ function isNotADatabaseError(error: unknown): boolean {
   );
 }
 
+function ensureGenerationRunBatchCount(db: DatabaseSync): void {
+  const hasTable = db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'generation_runs'",
+    )
+    .get();
+  if (!hasTable) {
+    return;
+  }
+  const columns = db
+    .prepare('PRAGMA table_info(generation_runs)')
+    .all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === 'batch_count')) {
+    return;
+  }
+  db.exec(
+    `ALTER TABLE generation_runs
+     ADD COLUMN batch_count INTEGER NOT NULL DEFAULT 0 CHECK (batch_count >= 0);`,
+  );
+  db.exec(
+    `UPDATE generation_runs
+     SET batch_count = CASE
+       WHEN contexts_analyzed > 0 THEN
+         (contexts_analyzed + batch_size - 1) / batch_size
+       ELSE 0
+     END;`,
+  );
+}
+
 /**
  * Abre (ou cria) o arquivo `.dialogo.sqlite` aplicando as diretivas obrigatórias
  * e o esquema `STRICT` completo.
@@ -39,6 +68,7 @@ export function openDatabase(
     }
     db.exec('PRAGMA journal_mode = WAL');
     db.exec('PRAGMA synchronous = NORMAL');
+    ensureGenerationRunBatchCount(db);
     db.exec(SCHEMA_SQL);
     return db;
   } catch (error) {

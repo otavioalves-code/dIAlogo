@@ -49,6 +49,30 @@ function exactQuote(text: string): string {
   return (first ?? text.trim()).slice(0, 180);
 }
 
+/**
+ * Quando a primeira citação aparece repetida no mesmo contexto, fornece
+ * âncoras literais antes/depois da segunda ocorrência (cenário determinístico
+ * `EXACT_MATCH_DISAMBIGUATED`).
+ */
+function exactAnchors(
+  text: string,
+  quote: string,
+): { prefix: string | null; suffix: string | null } {
+  const first = text.indexOf(quote);
+  if (first === -1) {
+    return { prefix: null, suffix: null };
+  }
+  const second = text.indexOf(quote, first + quote.length);
+  if (second === -1) {
+    return { prefix: null, suffix: null };
+  }
+  const prefix = text.slice(Math.max(0, second - 16), second).trimEnd();
+  const suffix = text
+    .slice(second + quote.length, second + quote.length + 16)
+    .trimStart();
+  return { prefix: prefix || null, suffix: suffix || null };
+}
+
 function normalizedQuote(text: string): string {
   const lines = excerptLines(text, 2);
   const base = lines.length > 1 ? lines.join(' ') : lines[0] ?? text.trim();
@@ -115,11 +139,12 @@ function candidate(
   }
 
   if (position % 3 === 0) {
+    const anchors = exactAnchors(unit.text, quote);
     return {
       context_unit_id: unit.id,
       verbatim_quote: quote,
-      prefix_anchor: null,
-      suffix_anchor: null,
+      prefix_anchor: anchors.prefix,
+      suffix_anchor: anchors.suffix,
       justification_text:
         'A participante descreve uma experiência de acolhimento no serviço.',
       coding_basis: 'indutivo',

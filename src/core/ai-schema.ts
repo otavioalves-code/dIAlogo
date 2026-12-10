@@ -61,11 +61,10 @@ export const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
  * que não fazem parte do subconjunto aceito. O contrato canônico acima continua
  * sendo Draft 2020-12 para auditoria e testes.
  */
-export function providerJsonSchema(): Record<string, unknown> {
-  const copy = JSON.parse(JSON.stringify(EXTRACTION_JSON_SCHEMA)) as Record<
-    string,
-    unknown
-  >;
+export function providerJsonSchema(
+  schema: Record<string, unknown> = EXTRACTION_JSON_SCHEMA,
+): Record<string, unknown> {
+  const copy = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
   delete copy.$schema;
   return copy;
 }
@@ -309,8 +308,6 @@ export const QUARANTINE_REASON_LABELS: Record<string, string> = {
   INVALID_RESPONSE: 'Resposta inválida da IA mesmo após uma tentativa de reparo.',
   CONTEXT_UNIT_NOT_IN_BATCH:
     'A IA indicou uma Unidade de Contexto que não estava no lote enviado.',
-  CONTEXT_UNIT_NOT_ANALYZED:
-    'A IA não confirmou a análise desta Unidade de Contexto do lote.',
   EMPTY_QUOTE: 'A IA devolveu uma citação vazia.',
   EMPTY_CODE: 'A IA devolveu um Código vazio.',
   INVALID_CANDIDATE: 'O formato de uma sugestão da IA ficou inválido.',

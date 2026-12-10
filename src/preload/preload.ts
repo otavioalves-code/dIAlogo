@@ -31,8 +31,6 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.getPendingGeneration, materialId),
   generateSuggestions: (request) =>
     invoke(IPC_CHANNELS.generateSuggestions, request),
-  getLastGenerationSummary: (materialId) =>
-    invoke(IPC_CHANNELS.getLastGenerationSummary, materialId),
   listQuarantine: (materialId) =>
     invoke(IPC_CHANNELS.listQuarantine, materialId),
   onGenerationProgress: (callback) => {

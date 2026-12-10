@@ -7,16 +7,18 @@ import {
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
 import { UserFacingError } from '../core/errors';
-import { defaultAiPreferences, normalizeBaseUrl } from '../core/ai-providers';
-import { isSimulatorMode } from '../core/ai-providers';
+import {
+  defaultAiPreferences,
+  isAiProvider,
+  isSimulatorMode,
+  normalizeBaseUrl,
+} from '../core/ai-providers';
 import type {
   AiPreferences,
   AiProviderKind,
   AiSettingsView,
   SaveAiSettingsRequest,
 } from '../core/types';
-
-const PROVIDERS: AiProviderKind[] = ['openai', 'gemini', 'anthropic', 'local'];
 
 interface StoredPreferences {
   provider: AiProviderKind;
@@ -50,17 +52,13 @@ function writeJson(filePath: string, value: unknown): void {
   });
 }
 
-function isProvider(value: unknown): value is AiProviderKind {
-  return typeof value === 'string' && PROVIDERS.includes(value as AiProviderKind);
-}
-
 function readPreferences(): StoredPreferences {
   const raw = readJson(settingsFile());
   const record =
     typeof raw === 'object' && raw !== null
       ? (raw as Record<string, unknown>)
       : {};
-  const provider = isProvider(record.provider) ? record.provider : 'openai';
+  const provider = isAiProvider(record.provider) ? record.provider : 'openai';
   const defaults = defaultAiPreferences(provider);
   return {
     provider,
@@ -82,7 +80,7 @@ function readKeys(): Record<string, string> {
   }
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (isProvider(key) && typeof value === 'string' && value) {
+    if (isAiProvider(key) && typeof value === 'string' && value) {
       result[key] = value;
     }
   }
@@ -128,7 +126,7 @@ export function getAiSettings(): AiSettingsView {
 export function saveAiSettings(
   request: SaveAiSettingsRequest,
 ): AiSettingsView {
-  if (!isProvider(request.provider)) {
+  if (!isAiProvider(request.provider)) {
     throw new UserFacingError('Escolha um provedor de IA válido.');
   }
   const model = request.model.trim();
@@ -159,7 +157,7 @@ export function saveAiSettings(
 }
 
 export function clearAiKey(provider: AiProviderKind): AiSettingsView {
-  if (!isProvider(provider)) {
+  if (!isAiProvider(provider)) {
     throw new UserFacingError('Escolha um provedor de IA válido.');
   }
   const keys = readKeys();

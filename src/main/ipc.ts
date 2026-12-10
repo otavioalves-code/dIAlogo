@@ -194,10 +194,6 @@ export function registerIpcHandlers(): void {
     },
   );
 
-  handle(IPC_CHANNELS.getLastGenerationSummary, (materialId: string) =>
-    requireProject().getLastGenerationSummary(materialId),
-  );
-
   handle(IPC_CHANNELS.listQuarantine, (materialId: string) =>
     requireProject().listQuarantine(materialId),
   );

@@ -19,8 +19,6 @@ export interface PromptContextUnit {
 export interface ExtractionPromptInput {
   materialExternalCode: string;
   materialTitle: string;
-  researchObjective: string;
-  methodologyNotes: string;
   contextUnits: PromptContextUnit[];
   codebook: AiCodebook;
   /** Sufixo usado nas tags. Em produção é aleatório; nos testes pode ser fixo. */
@@ -164,12 +162,10 @@ export function buildExtractionPrompt(
       suffix,
       'Analise as Unidades de Contexto abaixo e proponha Unidades de Registro, Códigos, Categorias e Subcategorias quando houver evidência literal no texto.',
     ),
-    open('contexto_da_pesquisa', suffix),
+    open('contexto_do_material', suffix),
     line('codigo_do_material', suffix, input.materialExternalCode),
     line('titulo_do_material', suffix, input.materialTitle),
-    line('objetivo_da_pesquisa', suffix, input.researchObjective),
-    line('notas_metodologicas', suffix, input.methodologyNotes),
-    close('contexto_da_pesquisa', suffix),
+    close('contexto_do_material', suffix),
     renderCodebook(input.codebook, suffix),
     ...units,
     ...ids,
