@@ -1,8 +1,16 @@
 import type {
+  AiCodebook,
+  AiProviderKind,
+  AiSettingsView,
   ContextUnitView,
   DialogoBridge,
+  GenerateSuggestionsRequest,
+  GenerationProgress,
+  GenerationSummary,
   MaterialSummary,
+  QuarantineEntryView,
   Result,
+  SaveAiSettingsRequest,
   WorkspaceState,
 } from '../core/types';
 import { countCodePoints } from '../core/text-offsets';
@@ -13,10 +21,38 @@ declare global {
   }
 }
 
+const AI_PROVIDER_LABELS: Record<AiProviderKind, string> = {
+  openai: 'OpenAI',
+  gemini: 'Google Gemini',
+  anthropic: 'Anthropic',
+  local: 'Modelo local',
+};
+
+const AI_PROVIDER_DEFAULTS: Record<
+  AiProviderKind,
+  { model: string; baseUrl: string }
+> = {
+  openai: { model: 'gpt-4.1-mini', baseUrl: 'https://api.openai.com/v1' },
+  gemini: {
+    model: 'gemini-2.5-flash',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+  },
+  anthropic: {
+    model: 'claude-sonnet-4-5',
+    baseUrl: 'https://api.anthropic.com/v1',
+  },
+  local: { model: 'modelo-local', baseUrl: 'http://localhost:11434/v1' },
+};
+
 let api: DialogoBridge;
 let currentMaterialId: string | null = null;
 let currentMaterial: MaterialSummary | null = null;
 let pendingSplitOffset: number | null = null;
+let lastMaterials: MaterialSummary[] = [];
+let generationMaterialId: string | null = null;
+let generationRunning = false;
+let hasStoredKey = false;
+let simulatorMode = false;
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -102,6 +138,18 @@ function applyWorkspace(state: WorkspaceState): void {
   updateSelectionState();
   setMessage(element('import-message'), '', null);
   setMessage(element('materials-message'), '', null);
+  setMessage(element('ai-message'), '', null);
+  setMessage(element('summary-message'), '', null);
+  element('generation-summary-panel').hidden = true;
+  element('quarantine-box').hidden = true;
+  element('quarantine-list').replaceChildren();
+  element('ai-progress-wrap').hidden = true;
+  element('replace-pending-wrap').hidden = true;
+  element<HTMLInputElement>('replace-pending').checked = false;
+  lastMaterials = state.materials;
+  populateGenerationMaterials(state.materials, state.materials[0]?.id ?? null);
+  void refreshAiSettings();
+  void refreshPendingGeneration();
   void refreshNextCode();
 }
 
@@ -162,11 +210,445 @@ async function refreshNextCode(): Promise<void> {
   }
 }
 
-async function refreshMaterials(): Promise<void> {
+async function refreshMaterials(preferredId?: string | null): Promise<void> {
   const state = await unwrap(api.getWorkspace());
-  if (state) {
-    renderMaterials(state.materials);
+  if (!state) {
+    return;
   }
+  lastMaterials = state.materials;
+  renderMaterials(state.materials);
+  const selected =
+    preferredId && state.materials.some((material) => material.id === preferredId)
+      ? preferredId
+      : generationMaterialId;
+  populateGenerationMaterials(state.materials, selected);
+  await refreshPendingGeneration();
+}
+
+function populateGenerationMaterials(
+  materials: MaterialSummary[],
+  preferredId: string | null,
+): void {
+  const select = element<HTMLSelectElement>('generation-material');
+  select.replaceChildren();
+
+  if (materials.length === 0) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Nenhum material importado ainda';
+    select.append(option);
+    select.disabled = true;
+    generationMaterialId = null;
+    element<HTMLButtonElement>('generate-suggestions').disabled = true;
+    element('ai-pending').textContent = '';
+    element('replace-pending-wrap').hidden = true;
+    return;
+  }
+
+  select.disabled = false;
+  element<HTMLButtonElement>('generate-suggestions').disabled = generationRunning;
+  for (const material of materials) {
+    const option = document.createElement('option');
+    option.value = material.id;
+    option.textContent = `${material.externalCode} — ${material.title}`;
+    select.append(option);
+  }
+  const chosen = materials.find((material) => material.id === preferredId) ??
+    materials.find((material) => material.id === generationMaterialId) ??
+    materials[0];
+  if (chosen) {
+    select.value = chosen.id;
+    generationMaterialId = chosen.id;
+  }
+}
+
+function selectedGenerationMaterial(): MaterialSummary | null {
+  return (
+    lastMaterials.find((material) => material.id === generationMaterialId) ??
+    null
+  );
+}
+
+async function refreshPendingGeneration(): Promise<void> {
+  const materialId = generationMaterialId;
+  markReplacementCheckbox(false);
+  if (!materialId) {
+    element('ai-pending').textContent = '';
+    return;
+  }
+  try {
+    const pending = await unwrap(api.getPendingGeneration(materialId));
+    if (generationMaterialId !== materialId) {
+      return;
+    }
+    if (pending.suggestions > 0 || pending.quarantine > 0) {
+      element('ai-pending').textContent =
+        `Pendentes neste material: ${pending.suggestions} sugestão(ões) de código e ${pending.quarantine} trecho(s) em atenção.`;
+      element('replace-pending-wrap').hidden = false;
+    } else {
+      element('ai-pending').textContent =
+        'Nenhuma sugestão pendente neste material.';
+      element('replace-pending-wrap').hidden = true;
+    }
+  } catch (error) {
+    element('ai-pending').textContent = messageOf(error);
+  }
+}
+
+function markReplacementCheckbox(checked: boolean): void {
+  element<HTMLInputElement>('replace-pending').checked = checked;
+}
+
+function applyAiSettings(settings: AiSettingsView): void {
+  hasStoredKey = settings.hasStoredKey;
+  simulatorMode = settings.simulator;
+  element<HTMLSelectElement>('ai-provider').value = settings.provider;
+  element<HTMLInputElement>('ai-model').value = settings.model;
+  element<HTMLInputElement>('ai-base-url').value = settings.baseUrl;
+  element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
+  const parts: string[] = [];
+  if (settings.warning) {
+    parts.push(settings.warning);
+  }
+  if (settings.hasStoredKey) {
+    parts.push(
+      'Há uma chave guardada de forma criptografada neste computador para este provedor. Deixe o campo em branco para usá-la.',
+    );
+  }
+  if (settings.encryptionAvailable && !settings.simulator) {
+    parts.push(
+      'A chave fica fora do projeto e do Git; ela nunca é devolvida à tela.',
+    );
+  }
+  element('ai-settings-message').textContent = parts.join(' ');
+}
+
+async function refreshAiSettings(): Promise<void> {
+  try {
+    const settings = await unwrap(api.getAiSettings());
+    applyAiSettings(settings);
+  } catch (error) {
+    element('ai-settings-message').textContent = messageOf(error);
+  }
+}
+
+function applyProviderDefaults(provider: AiProviderKind): void {
+  const defaults = AI_PROVIDER_DEFAULTS[provider];
+  element<HTMLInputElement>('ai-model').value = defaults.model;
+  element<HTMLInputElement>('ai-base-url').value = defaults.baseUrl;
+}
+
+function codebookFromForm(): AiCodebook | undefined {
+  const codes = splitList(element<HTMLTextAreaElement>('ai-codes').value);
+  const categories = splitList(
+    element<HTMLTextAreaElement>('ai-categories').value,
+  );
+  if (codes.length === 0 && categories.length === 0) {
+    return undefined;
+  }
+  return { codes, categories };
+}
+
+function settingsRequestFromForm(): SaveAiSettingsRequest {
+  return {
+    provider: element<HTMLSelectElement>('ai-provider').value as AiProviderKind,
+    model: element<HTMLInputElement>('ai-model').value,
+    baseUrl: element<HTMLInputElement>('ai-base-url').value,
+    apiKey: element<HTMLInputElement>('ai-api-key').value,
+    rememberApiKey: element<HTMLInputElement>('ai-remember-key').checked,
+  };
+}
+
+async function saveSettingsFromForm(showMessage: boolean): Promise<AiSettingsView> {
+  const request = settingsRequestFromForm();
+  const settings = await unwrap(api.saveAiSettings(request));
+  const typedKey = request.apiKey?.trim() ?? '';
+  if (request.rememberApiKey && typedKey) {
+    element<HTMLInputElement>('ai-api-key').value = '';
+  }
+  applyAiSettings(settings);
+  if (showMessage) {
+    setMessage(
+      element('ai-settings-message'),
+      request.rememberApiKey && typedKey
+        ? 'Configuração salva. A chave foi guardada de forma criptografada neste computador.'
+        : 'Configuração salva neste computador.',
+      'success',
+    );
+  }
+  return settings;
+}
+
+function handleProviderChange(): void {
+  const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
+  applyProviderDefaults(provider);
+  hasStoredKey = false;
+  setMessage(element('ai-settings-message'), '', null);
+  void refreshStoredKeyState(provider);
+}
+
+async function refreshStoredKeyState(provider: AiProviderKind): Promise<void> {
+  try {
+    const settings = await unwrap(api.getAiSettings());
+    if (settings.provider === provider) {
+      hasStoredKey = settings.hasStoredKey;
+      element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
+      if (settings.hasStoredKey) {
+        element('ai-settings-message').textContent =
+          'Há uma chave guardada para este provedor. Deixe o campo em branco para usá-la.';
+      }
+    }
+  } catch {
+    // A configuração ainda será validada ao salvar ou gerar.
+  }
+}
+
+function providerLabel(provider: AiProviderKind): string {
+  return AI_PROVIDER_LABELS[provider] ?? provider;
+}
+
+async function handleSaveAiSettings(): Promise<void> {
+  setMessage(element('ai-settings-message'), 'Salvando a configuração…', 'info');
+  try {
+    await saveSettingsFromForm(true);
+  } catch (error) {
+    showError(element('ai-settings-message'), error);
+  }
+}
+
+function setGenerationBusy(busy: boolean): void {
+  generationRunning = busy;
+  element<HTMLButtonElement>('generate-suggestions').disabled =
+    busy || lastMaterials.length === 0;
+  element<HTMLButtonElement>('save-ai-settings').disabled = busy;
+}
+
+function updateProgress(progress: GenerationProgress): void {
+  const wrapper = element('ai-progress-wrap');
+  wrapper.hidden = false;
+  const bar = element<HTMLProgressElement>('ai-progress-bar');
+  bar.max = Math.max(progress.batchCount, 1);
+  bar.value = Math.min(progress.batchIndex, bar.max);
+  const counts =
+    progress.phase === 'preparing'
+      ? ''
+      : ` ${progress.contextsAnalyzed} contexto(s) analisado(s), ${progress.suggestionsCount} sugestão(ões) e ${progress.quarantineCount} trecho(s) em atenção.`;
+  element('ai-progress-text').textContent = `${progress.message}${counts}`;
+}
+
+function handleGenerationProgress(progress: GenerationProgress): void {
+  updateProgress(progress);
+}
+
+async function handleGenerateSuggestions(): Promise<void> {
+  if (generationRunning) {
+    return;
+  }
+  const materialId = generationMaterialId;
+  if (!materialId) {
+    setMessage(
+      element('ai-message'),
+      'Importe um Material de Pesquisa antes de gerar sugestões.',
+      'error',
+    );
+    return;
+  }
+
+  const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
+  const typedKey = element<HTMLInputElement>('ai-api-key').value.trim();
+  const remember = element<HTMLInputElement>('ai-remember-key').checked;
+
+  if (!simulatorMode && provider !== 'local' && !typedKey && !hasStoredKey) {
+    setMessage(
+      element('ai-message'),
+      'Informe a chave de API deste provedor ou escolha um modelo local.',
+      'error',
+    );
+    return;
+  }
+
+  const pending = await unwrap(api.getPendingGeneration(materialId)).catch(
+    (error: unknown) => {
+      showError(element('ai-message'), error);
+      return null;
+    },
+  );
+  if (!pending) {
+    return;
+  }
+  const replacePending = element<HTMLInputElement>('replace-pending').checked;
+  if ((pending.suggestions > 0 || pending.quarantine > 0) && !replacePending) {
+    element('replace-pending-wrap').hidden = false;
+    setMessage(
+      element('ai-message'),
+      `Já existem ${pending.suggestions} sugestão(ões) e ${pending.quarantine} trecho(s) em atenção pendentes. Marque a caixa de substituição para gerar novamente sem apagar itens já validados.`,
+      'error',
+    );
+    return;
+  }
+
+  setGenerationBusy(true);
+  setMessage(element('ai-message'), 'Preparando a geração…', 'info');
+  element('generation-summary-panel').hidden = true;
+  element('quarantine-box').hidden = true;
+  updateProgress({
+    phase: 'preparing',
+    batchIndex: 0,
+    batchCount: 1,
+    contextsAnalyzed: 0,
+    suggestionsCount: 0,
+    quarantineCount: 0,
+    message: 'Preparando os lotes de Unidades de Contexto…',
+  });
+
+  try {
+    await saveSettingsFromForm(false);
+    const request: GenerateSuggestionsRequest = {
+      materialId,
+      provider,
+      model: element<HTMLInputElement>('ai-model').value,
+      baseUrl: element<HTMLInputElement>('ai-base-url').value,
+      apiKey: remember ? '' : typedKey,
+      batchSize: Number(element<HTMLSelectElement>('ai-batch-size').value),
+      codebook: codebookFromForm(),
+      replacePending,
+    };
+    const summary = await unwrap(api.generateSuggestions(request));
+    showGenerationSummary(summary);
+    await refreshPendingGeneration();
+  } catch (error) {
+    showError(element('ai-message'), error);
+  } finally {
+    setGenerationBusy(false);
+  }
+}
+
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString('pt-BR');
+}
+
+function showGenerationSummary(summary: GenerationSummary): void {
+  generationMaterialId = summary.materialId;
+  element('summary-material').textContent =
+    `${summary.materialExternalCode} — ${summary.materialTitle}`;
+  element('summary-contexts').textContent = String(summary.contextsAnalyzed);
+  element('summary-suggestions').textContent = String(summary.suggestionsCount);
+  element('summary-quarantine').textContent = String(summary.quarantineCount);
+  element('summary-details').textContent =
+    `${summary.batches} lote(s) · ${providerLabel(summary.provider)} · ${summary.model} · ` +
+    `${summary.batchSize} Unidade(s) de Contexto por lote · começou em ${formatTimestamp(summary.startedAt)} e terminou em ${formatTimestamp(summary.finishedAt)}.`;
+  element('generation-summary-panel').hidden = false;
+  element('quarantine-box').hidden = true;
+  element('quarantine-list').replaceChildren();
+  setMessage(element('summary-message'), '', null);
+  setMessage(
+    element('ai-message'),
+    'Geração concluída. Confira o resumo e escolha por onde começar a revisão.',
+    'success',
+  );
+  element('generation-summary-panel').scrollIntoView({
+    behavior: 'smooth',
+    block: 'start',
+  });
+}
+
+function quarantineItem(entry: QuarantineEntryView): HTMLElement {
+  const item = document.createElement('li');
+  item.className = 'quarantine-item';
+  item.setAttribute('data-testid', 'quarantine-item');
+
+  const heading = document.createElement('strong');
+  heading.textContent = `${entry.displayId} · `;
+  const reason = document.createElement('span');
+  reason.className = 'quarantine-reason';
+  reason.textContent = entry.reasonLabel;
+  item.append(heading, reason);
+
+  const proposed = document.createElement('span');
+  proposed.className = 'quarantine-proposed';
+  proposed.setAttribute('data-testid', 'quarantine-proposed');
+  proposed.textContent = `A IA propôs: ${entry.proposedText}`;
+  item.append(proposed);
+
+  const meta = document.createElement('span');
+  meta.className = 'quarantine-meta';
+  meta.textContent = `${entry.reason} · gerado em ${formatTimestamp(entry.generatedAt)}`;
+  item.append(meta);
+
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Ver o contexto original';
+  const original = document.createElement('p');
+  original.className = 'quarantine-proposed';
+  original.textContent = entry.originalText;
+  details.append(summary, original);
+  item.append(details);
+
+  return item;
+}
+
+async function handleReviewAttention(): Promise<void> {
+  const materialId = generationMaterialId;
+  if (!materialId) {
+    return;
+  }
+  try {
+    const entries = await unwrap(api.listQuarantine(materialId));
+    const list = element<HTMLUListElement>('quarantine-list');
+    list.replaceChildren();
+    if (entries.length === 0) {
+      element('quarantine-box').hidden = true;
+      setMessage(
+        element('summary-message'),
+        'Nenhum trecho em atenção pendente neste material.',
+        'info',
+      );
+      return;
+    }
+    for (const entry of entries) {
+      list.append(quarantineItem(entry));
+    }
+    element('quarantine-box').hidden = false;
+    setMessage(
+      element('summary-message'),
+      `${entries.length} trecho(s) em atenção. Esta lista é somente leitura; a Bandeja completa virá na issue #13.`,
+      'info',
+    );
+    element('quarantine-box').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  } catch (error) {
+    showError(element('summary-message'), error);
+  }
+}
+
+function handleStartValidation(): void {
+  setMessage(
+    element('summary-message'),
+    'A fila de validação em painel dividido será construída na issue #11. Por enquanto, as sugestões permanecem guardadas como pendentes no projeto e nada foi aceito nem descartado.',
+    'info',
+  );
+}
+
+async function handleViewContexts(): Promise<void> {
+  const material =
+    selectedGenerationMaterial() ??
+    lastMaterials.find((item) => item.id === generationMaterialId) ??
+    null;
+  if (!material) {
+    setMessage(
+      element('summary-message'),
+      'O material não está mais disponível. Reabra o projeto para continuar.',
+      'error',
+    );
+    return;
+  }
+  await loadContext(material);
 }
 
 async function loadContext(material: MaterialSummary): Promise<void> {
@@ -510,7 +992,7 @@ async function handleImport(): Promise<void> {
     );
     element<HTMLInputElement>('material-path').value = '';
     element<HTMLInputElement>('material-title').value = '';
-    await refreshMaterials();
+    await refreshMaterials(material.id);
     await refreshNextCode();
   } catch (error) {
     showError(element('import-message'), error);
@@ -559,6 +1041,30 @@ function wireEvents(): void {
     }
   });
 
+  element('generation-material').addEventListener('change', () => {
+    const select = element<HTMLSelectElement>('generation-material');
+    generationMaterialId = select.value || null;
+    element('generation-summary-panel').hidden = true;
+    element('quarantine-box').hidden = true;
+    setMessage(element('ai-message'), '', null);
+    void refreshPendingGeneration();
+  });
+
+  element('ai-provider').addEventListener('change', handleProviderChange);
+  element('save-ai-settings').addEventListener('click', () => {
+    void handleSaveAiSettings();
+  });
+  element('generate-suggestions').addEventListener('click', () => {
+    void handleGenerateSuggestions();
+  });
+  element('review-attention').addEventListener('click', () => {
+    void handleReviewAttention();
+  });
+  element('start-validation').addEventListener('click', handleStartValidation);
+  element('view-contexts').addEventListener('click', () => {
+    void handleViewContexts();
+  });
+
   document.addEventListener('selectionchange', updateSelectionState);
 }
 
@@ -589,6 +1095,7 @@ async function main(): Promise<void> {
 
   api = window.dialogo;
   wireEvents();
+  api.onGenerationProgress(handleGenerationProgress);
   updateSelectionState();
 
   try {

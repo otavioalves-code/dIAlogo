@@ -1,13 +1,30 @@
 import path from 'node:path';
-import { app, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { DialogoProject } from '../core/project';
 import { DEFAULT_TURN_MARKERS } from '../core/segmentation';
 import { UserFacingError } from '../core/errors';
 import { IPC_CHANNELS } from '../core/channels';
+import {
+  createAiClient,
+  defaultBaseUrl,
+  isSimulatorMode,
+} from '../core/ai-providers';
+import {
+  clearAiKey,
+  currentPreferences,
+  getAiSettings as readAiSettings,
+  resolveApiKey,
+  saveAiSettings as persistAiSettings,
+} from './ai-settings';
 import type {
+  AiProviderKind,
+  AiSettingsView,
   CreateProjectRequest,
+  GenerateSuggestionsRequest,
+  GenerationProgress,
   ImportMaterialRequest,
   Result,
+  SaveAiSettingsRequest,
   WorkspaceState,
 } from '../core/types';
 
@@ -51,6 +68,14 @@ function handle<Args extends unknown[], Value>(
       };
     }
   });
+}
+
+function broadcastGenerationProgress(progress: GenerationProgress): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send(IPC_CHANNELS.generationProgress, progress);
+    }
+  }
 }
 
 export function registerIpcHandlers(): void {
@@ -127,6 +152,54 @@ export function registerIpcHandlers(): void {
     IPC_CHANNELS.moveContextBoundary,
     (materialId: string, unitId: string, offset: number) =>
       requireProject().moveBoundary(materialId, unitId, offset),
+  );
+
+  handle(IPC_CHANNELS.getAiSettings, (): AiSettingsView => readAiSettings());
+
+  handle(
+    IPC_CHANNELS.saveAiSettings,
+    (request: SaveAiSettingsRequest): AiSettingsView =>
+      persistAiSettings(request),
+  );
+
+  handle(
+    IPC_CHANNELS.clearAiKey,
+    (provider: AiProviderKind): AiSettingsView => clearAiKey(provider),
+  );
+
+  handle(IPC_CHANNELS.getPendingGeneration, (materialId: string) =>
+    requireProject().getPendingGeneration(materialId),
+  );
+
+  handle(
+    IPC_CHANNELS.generateSuggestions,
+    async (request: GenerateSuggestionsRequest) => {
+      const project = requireProject();
+      const preferences = currentPreferences();
+      const apiKey = resolveApiKey(request.provider, request.apiKey);
+      if (!isSimulatorMode() && request.provider !== 'local' && !apiKey) {
+        throw new UserFacingError(
+          'Informe a chave de API do provedor escolhido antes de gerar as sugestões.',
+        );
+      }
+      const baseUrl =
+        request.baseUrl?.trim() ||
+        preferences.baseUrl ||
+        defaultBaseUrl(request.provider);
+      return project.generateSuggestions(
+        { ...request, baseUrl, apiKey },
+        createAiClient(),
+        broadcastGenerationProgress,
+      );
+    },
+  );
+
+  handle(IPC_CHANNELS.getLastGenerationSummary, (materialId: string) =>
+    requireProject().getLastGenerationSummary(materialId),
+  );
+
+  handle(IPC_CHANNELS.listQuarantine, (materialId: string) =>
+    requireProject().listQuarantine(materialId),
   );
 }
 

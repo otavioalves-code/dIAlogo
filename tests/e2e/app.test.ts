@@ -19,6 +19,8 @@ import {
 
 let directory = '';
 let projectFile = '';
+let generationProjectFile = '';
+let generationUserData = '';
 let txtPath = '';
 let docxPath = '';
 let fallbackPath = '';
@@ -41,14 +43,20 @@ function electronEnvironment(): Record<string, string> {
   return environment;
 }
 
-async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(options: {
+  env?: Record<string, string>;
+  userDataDir?: string;
+} = {}): Promise<{ app: ElectronApplication; page: Page }> {
   let lastError: unknown = null;
   let lastDiagnostics: string[] = [];
+  const args = options.userDataDir
+    ? ['.', `--user-data-dir=${options.userDataDir}`]
+    : ['.'];
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const app = await electron.launch({
-      args: ['.'],
+      args,
       cwd: process.cwd(),
-      env: electronEnvironment(),
+      env: { ...electronEnvironment(), ...options.env },
       timeout: 60000,
     });
     const diagnostics: string[] = [];
@@ -103,7 +111,9 @@ async function unitTexts(page: Page): Promise<string[]> {
 
 beforeAll(async () => {
   directory = tempDir('dialogo-e2e-');
+  generationUserData = tempDir('dialogo-e2e-userdata-');
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
+  generationProjectFile = newProjectFile(directory, 'pipeline-bardin');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
   fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
@@ -118,6 +128,7 @@ afterAll(async () => {
     }
   }
   rmSync(directory, { recursive: true, force: true });
+  rmSync(generationUserData, { recursive: true, force: true });
 });
 
 describe('janela Electron ponta a ponta', () => {
@@ -466,5 +477,175 @@ describe('janela Electron ponta a ponta', () => {
     await page.getByTestId('edit-units-E01').click();
     await waitForUnitCount(page, editedUnitCount);
     expect((await unitTexts(page)).length).toBe(editedUnitCount);
+  });
+
+  it('gera sugestões no simulador, mostra o resumo 5a e persiste a quarentena', async () => {
+    const { app, page } = await launch({
+      env: { DIALOGO_AI_SIMULATOR: '1' },
+      userDataDir: generationUserData,
+    });
+
+    const userData = await app.evaluate(({ app: electronApp }) =>
+      electronApp.getPath('userData'),
+    );
+    expect(userData.toLowerCase()).toBe(generationUserData.toLowerCase());
+
+    const httpRequests: string[] = [];
+    page.on('request', (request) => {
+      if (/^https?:/i.test(request.url())) {
+        httpRequests.push(request.url());
+      }
+    });
+
+    await page.getByTestId('project-path').fill(generationProjectFile);
+    await page.getByTestId('project-title').fill('Pipeline Bardin E2E');
+    await page.getByTestId('project-objective').fill('Objetivo fictício.');
+    await page.getByTestId('create-project').click();
+    await page.waitForSelector('[data-testid="workspace-screen"]', {
+      state: 'visible',
+    });
+    await page.getByTestId('anonymization-ack').check();
+    await page.getByTestId('material-path').fill(txtPath);
+    await page.getByTestId('material-code').fill('E01_SINTETICO');
+    await page.getByTestId('material-title').fill('Entrevista fictícia');
+    await page.getByTestId('import-material').click();
+    await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+    await page.waitForFunction(
+      () =>
+        Array.from(
+          document.querySelectorAll('[data-testid="generation-material"] option'),
+        ).some((option) => option.textContent?.includes('E01_SINTETICO') === true),
+    );
+    await page.getByTestId('ai-provider').selectOption('local');
+    await page.getByTestId('ai-model').fill('modelo-simulado-e2e');
+    await page
+      .getByTestId('ai-base-url')
+      .fill('http://localhost:11434/v1');
+    await page.getByTestId('ai-batch-size').selectOption('5');
+    await page.getByTestId('generate-suggestions').click();
+
+    await page.waitForSelector('[data-testid="generation-summary"]', {
+      state: 'visible',
+      timeout: 30000,
+    });
+    expect(await page.getByTestId('summary-material').textContent()).toContain(
+      'E01_SINTETICO',
+    );
+    expect(await page.getByTestId('summary-contexts').textContent()).toBe('3');
+    expect(await page.getByTestId('summary-suggestions').textContent()).toBe('2');
+    expect(await page.getByTestId('summary-quarantine').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-details').textContent()).toContain(
+      '1 lote(s)',
+    );
+
+    await page.getByTestId('start-validation').click();
+    expect(await page.getByTestId('summary-message').textContent()).toContain(
+      'issue #11',
+    );
+
+    await page.getByTestId('review-attention').click();
+    await page.waitForSelector('[data-testid="quarantine-item"]');
+    expect(await page.getByTestId('quarantine-item').count()).toBe(1);
+    const quarantineText = await page
+      .getByTestId('quarantine-item')
+      .first()
+      .textContent();
+    expect(quarantineText).toContain('CU-003');
+    expect(quarantineText).toContain('Paráfrase');
+
+    await page.getByTestId('view-contexts').click();
+    await page.waitForSelector('#context-panel', { state: 'visible' });
+    await waitForUnitCount(page, 3);
+
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-testid="ai-pending"]')
+          ?.textContent?.includes('2 sugestão(ões)') === true &&
+        document
+          .querySelector('[data-testid="ai-pending"]')
+          ?.textContent?.includes('1 trecho(s) em atenção') === true,
+    );
+    expect(httpRequests).toEqual([]);
+
+    await app.close();
+
+    const db = openRawDatabase(generationProjectFile);
+    try {
+      const material = db
+        .prepare(
+          'SELECT id, content_text FROM research_materials WHERE external_code = ?',
+        )
+        .get('E01_SINTETICO') as
+        | { id: string; content_text: string }
+        | undefined;
+      expect(material).toBeTruthy();
+      if (!material) {
+        throw new Error('Material E01_SINTETICO não persistido');
+      }
+
+      const run = db
+        .prepare(
+          `SELECT status, contexts_analyzed, suggestions_count, quarantine_count
+           FROM generation_runs WHERE material_id = ?`,
+        )
+        .get(material.id) as
+        | {
+            status: string;
+            contexts_analyzed: number;
+            suggestions_count: number;
+            quarantine_count: number;
+          }
+        | undefined;
+      expect(run).toEqual({
+        status: 'concluida',
+        contexts_analyzed: 3,
+        suggestions_count: 2,
+        quarantine_count: 1,
+      });
+
+      const suggestions = db
+        .prepare(
+          `SELECT s.decision_status, s.proposed_verbatim_text,
+                  ru.created_by, ru.review_status
+           FROM ai_suggestions s
+           JOIN registration_units ru ON ru.id = s.registration_unit_id
+           WHERE s.project_id = (SELECT project_id FROM research_materials WHERE id = ?)`,
+        )
+        .all(material.id) as Array<{
+        decision_status: string;
+        proposed_verbatim_text: string;
+        created_by: string;
+        review_status: string;
+      }>;
+      expect(suggestions).toHaveLength(2);
+      for (const suggestion of suggestions) {
+        expect(suggestion.decision_status).toBe('pendente');
+        expect(suggestion.created_by).toBe('ia');
+        expect(suggestion.review_status).toBe('pendente_ia');
+        expect(material.content_text).toContain(
+          suggestion.proposed_verbatim_text,
+        );
+      }
+
+      const quarantine = db
+        .prepare(
+          `SELECT retention_reason, outcome
+           FROM quarantined_suggestions
+           WHERE context_unit_id IN (
+             SELECT id FROM context_units WHERE research_material_id = ?
+           )`,
+        )
+        .all(material.id) as Array<{
+        retention_reason: string;
+        outcome: string;
+      }>;
+      expect(quarantine).toEqual([
+        { retention_reason: 'QUARANTINED_PARAPHRASE', outcome: 'pendente' },
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });

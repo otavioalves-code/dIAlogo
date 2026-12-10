@@ -25,6 +25,22 @@ CREATE TABLE IF NOT EXISTS research_materials (
     UNIQUE (project_id, external_code)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS generation_runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    material_id TEXT NOT NULL REFERENCES research_materials(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    batch_size INTEGER NOT NULL CHECK (batch_size BETWEEN 1 AND 5),
+    status TEXT NOT NULL CHECK (status IN ('em_andamento', 'concluida', 'falhou')),
+    contexts_analyzed INTEGER NOT NULL DEFAULT 0 CHECK (contexts_analyzed >= 0),
+    suggestions_count INTEGER NOT NULL DEFAULT 0 CHECK (suggestions_count >= 0),
+    quarantine_count INTEGER NOT NULL DEFAULT 0 CHECK (quarantine_count >= 0),
+    error_message TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    finished_at TEXT
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS context_units (
     id TEXT PRIMARY KEY,
     research_material_id TEXT NOT NULL REFERENCES research_materials(id) ON DELETE CASCADE,

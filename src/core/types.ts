@@ -54,6 +54,138 @@ export interface WorkspaceState {
   defaultMarkers: TurnMarkers;
 }
 
+/** Provedores compatíveis com saída estruturada aceitos pelo aplicativo. */
+export type AiProviderKind = 'openai' | 'gemini' | 'anthropic' | 'local';
+
+export interface AiPreferences {
+  provider: AiProviderKind;
+  model: string;
+  baseUrl: string;
+}
+
+export interface AiSettingsView extends AiPreferences {
+  /** Indica que existe uma chave criptografada guardada neste computador. */
+  hasStoredKey: boolean;
+  /** `true` apenas em testes automatizados: usa o simulador local, sem rede. */
+  simulator: boolean;
+  /** `false` quando o sistema operacional não oferece armazenamento seguro. */
+  encryptionAvailable: boolean;
+  warning: string;
+}
+
+export interface SaveAiSettingsRequest extends AiPreferences {
+  /** Chave digitada agora. Nunca é devolvida ao renderer. */
+  apiKey?: string;
+  rememberApiKey: boolean;
+}
+
+export interface AiCodebook {
+  codes: string[];
+  categories: string[];
+}
+
+export interface GenerateSuggestionsRequest {
+  materialId: string;
+  provider: AiProviderKind;
+  model: string;
+  baseUrl?: string;
+  /**
+   * Chave digitada para esta geração. Quando vazia, o processo principal usa a
+   * chave criptografada guardada no computador (se existir).
+   */
+  apiKey?: string;
+  /** Quantidade de Unidades de Contexto por chamada (1 a 5). */
+  batchSize: number;
+  codebook?: AiCodebook;
+  /** Confirmação explícita para substituir sugestões ainda pendentes. */
+  replacePending: boolean;
+}
+
+export type GenerationProgressPhase =
+  | 'preparing'
+  | 'batch'
+  | 'repair'
+  | 'saving'
+  | 'finished';
+
+export interface GenerationProgress {
+  phase: GenerationProgressPhase;
+  batchIndex: number;
+  batchCount: number;
+  contextsAnalyzed: number;
+  suggestionsCount: number;
+  quarantineCount: number;
+  message: string;
+}
+
+export interface GenerationSummary {
+  runId: string;
+  materialId: string;
+  materialExternalCode: string;
+  materialTitle: string;
+  provider: AiProviderKind;
+  model: string;
+  batchSize: number;
+  batches: number;
+  contextsAnalyzed: number;
+  suggestionsCount: number;
+  quarantineCount: number;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export interface PendingGenerationState {
+  suggestions: number;
+  quarantine: number;
+}
+
+export interface QuarantineEntryView {
+  id: string;
+  contextUnitId: string;
+  displayId: string;
+  proposedText: string;
+  originalText: string;
+  reason: string;
+  reasonLabel: string;
+  generatedAt: string;
+}
+
+/** Candidato exatamente como o contrato JSON Schema exige (sem offsets). */
+export interface AiCandidateUnit {
+  context_unit_id: string;
+  verbatim_quote: string;
+  prefix_anchor: string | null;
+  suffix_anchor: string | null;
+  justification_text: string;
+  coding_basis: 'indutivo' | 'a_priori';
+  proposed_code_name: string;
+  proposed_category_name: string | null;
+  proposed_subcategory_name: string | null;
+}
+
+export interface AiExtractionResponse {
+  analyzed_context_unit_ids: string[];
+  candidate_units: AiCandidateUnit[];
+}
+
+/**
+ * Pedido enviado à borda externa de IA. O simulador determinístico dos testes
+ * implementa esta mesma interface; o núcleo nunca depende de um provedor real.
+ */
+export interface AiCompletionRequest {
+  systemPrompt: string;
+  userPrompt: string;
+  schema: Record<string, unknown>;
+  provider: AiProviderKind;
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+}
+
+export interface AiClient {
+  complete(request: AiCompletionRequest): Promise<string>;
+}
+
 export interface StorageDiagnostics {
   foreignKeys: number;
   journalMode: string;
@@ -85,4 +217,23 @@ export interface DialogoBridge {
     unitId: string,
     offset: number,
   ): Promise<Result<ContextUnitView[]>>;
+  getAiSettings(): Promise<Result<AiSettingsView>>;
+  saveAiSettings(request: SaveAiSettingsRequest): Promise<Result<AiSettingsView>>;
+  clearAiKey(provider: AiProviderKind): Promise<Result<AiSettingsView>>;
+  getPendingGeneration(
+    materialId: string,
+  ): Promise<Result<PendingGenerationState>>;
+  generateSuggestions(
+    request: GenerateSuggestionsRequest,
+  ): Promise<Result<GenerationSummary>>;
+  getLastGenerationSummary(
+    materialId: string,
+  ): Promise<Result<GenerationSummary | null>>;
+  listQuarantine(
+    materialId: string,
+  ): Promise<Result<QuarantineEntryView[]>>;
+  /** Assina o progresso real dos lotes; devolve a função para cancelar. */
+  onGenerationProgress(
+    callback: (progress: GenerationProgress) => void,
+  ): () => void;
 }

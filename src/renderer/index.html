@@ -258,6 +258,205 @@
           ></p>
         </section>
 
+        <section id="ai-panel" class="panel">
+          <h2>Gerar sugestões com IA (etapa 4)</h2>
+          <p class="hint">
+            Somente o material selecionado será enviado ao provedor escolhido. O
+            texto continua no seu computador; o dIAlogo não usa servidores
+            próprios. Use apenas dados fictícios, sintéticos ou anonimizados.
+          </p>
+
+          <div class="grid2">
+            <div class="field">
+              <label for="generation-material">Material de Pesquisa</label>
+              <select id="generation-material" data-testid="generation-material"></select>
+            </div>
+            <div class="field">
+              <label for="ai-provider">Provedor de IA</label>
+              <select id="ai-provider" data-testid="ai-provider">
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="local">Modelo local compatível com OpenAI</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ai-model">Modelo</label>
+              <input id="ai-model" data-testid="ai-model" type="text" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="ai-base-url">Endereço do serviço</label>
+              <input
+                id="ai-base-url"
+                data-testid="ai-base-url"
+                type="text"
+                autocomplete="off"
+              />
+            </div>
+            <div class="field">
+              <label for="ai-api-key">Chave de API</label>
+              <input
+                id="ai-api-key"
+                data-testid="ai-api-key"
+                type="password"
+                autocomplete="off"
+                placeholder="Digite a chave ou use a guardada neste computador"
+              />
+            </div>
+            <div class="field">
+              <label for="ai-batch-size">Unidades de Contexto por lote</label>
+              <select id="ai-batch-size" data-testid="ai-batch-size">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5" selected>5</option>
+              </select>
+            </div>
+            <div class="field span2">
+              <label class="check">
+                <input
+                  id="ai-remember-key"
+                  data-testid="ai-remember-key"
+                  type="checkbox"
+                />
+                Guardar a chave criptografada neste computador (fora do projeto e
+                do Git)
+              </label>
+            </div>
+            <div class="field span2">
+              <label for="ai-codes">Códigos de referência (opcional)</label>
+              <textarea
+                id="ai-codes"
+                data-testid="ai-codes"
+                rows="2"
+                placeholder="Separe por vírgula ou linha. Ex.: Acolhimento, Continuidade do cuidado"
+              ></textarea>
+            </div>
+            <div class="field span2">
+              <label for="ai-categories">Categorias de referência (opcional)</label>
+              <textarea
+                id="ai-categories"
+                data-testid="ai-categories"
+                rows="2"
+                placeholder="Separe por vírgula ou linha. Ex.: Experiência de cuidado, Organização do cuidado"
+              ></textarea>
+            </div>
+          </div>
+
+          <p id="ai-settings-message" data-testid="ai-settings-message" class="hint"></p>
+          <p id="ai-pending" data-testid="ai-pending" class="hint"></p>
+
+          <div class="row">
+            <button
+              id="save-ai-settings"
+              data-testid="save-ai-settings"
+              type="button"
+              class="secondary"
+            >
+              Salvar configuração
+            </button>
+            <button id="generate-suggestions" data-testid="generate-suggestions" type="button">
+              Gerar sugestões
+            </button>
+          </div>
+
+          <label id="replace-pending-wrap" class="check replace-pending" hidden>
+            <input
+              id="replace-pending"
+              data-testid="replace-pending"
+              type="checkbox"
+            />
+            Substituir as sugestões e os trechos em atenção que ainda estão
+            pendentes neste material. Itens já validados serão preservados.
+          </label>
+
+          <div id="ai-progress-wrap" data-testid="ai-progress" hidden>
+            <progress id="ai-progress-bar" max="1" value="0"></progress>
+            <p
+              id="ai-progress-text"
+              data-testid="ai-progress-text"
+              role="status"
+              aria-live="polite"
+            ></p>
+          </div>
+
+          <p
+            id="ai-message"
+            data-testid="ai-message"
+            class="message"
+            role="alert"
+            aria-live="polite"
+          ></p>
+        </section>
+
+        <section id="generation-summary-panel" data-testid="generation-summary" class="panel" hidden>
+          <h2>Resumo da geração (etapa 5a)</h2>
+          <p>
+            <strong id="summary-material" data-testid="summary-material"></strong>
+          </p>
+          <p class="hint">
+            Nada foi aceito nem descartado ainda. Todas as sugestões aguardam a
+            sua revisão e decisão.
+          </p>
+
+          <div class="summary-grid">
+            <div class="summary-card">
+              <span class="summary-value" id="summary-contexts" data-testid="summary-contexts">0</span>
+              <span class="summary-label">contextos analisados</span>
+            </div>
+            <div class="summary-card">
+              <span class="summary-value" id="summary-suggestions" data-testid="summary-suggestions">0</span>
+              <span class="summary-label">sugestões de código a revisar</span>
+            </div>
+            <div class="summary-card">
+              <span class="summary-value" id="summary-quarantine" data-testid="summary-quarantine">0</span>
+              <span class="summary-label">trechos em atenção</span>
+            </div>
+          </div>
+
+          <p class="hint" id="summary-details" data-testid="summary-details"></p>
+
+          <div class="row">
+            <button id="start-validation" data-testid="start-validation" type="button">
+              Começar validação
+            </button>
+            <button
+              id="view-contexts"
+              data-testid="view-contexts"
+              type="button"
+              class="secondary"
+            >
+              Ver os contextos antes
+            </button>
+            <button
+              id="review-attention"
+              data-testid="review-attention"
+              type="button"
+              class="secondary"
+            >
+              Revisar trecho em atenção
+            </button>
+          </div>
+
+          <p
+            id="summary-message"
+            data-testid="summary-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+
+          <div id="quarantine-box" data-testid="quarantine-box" hidden>
+            <h3>Trechos em atenção</h3>
+            <p class="hint">
+              Lista compacta e somente leitura. A Bandeja de Atenção completa,
+              com comparação lado a lado, virá na issue #13.
+            </p>
+            <ul id="quarantine-list" data-testid="quarantine-list"></ul>
+          </div>
+        </section>
+
         <section id="context-panel" class="panel" hidden>
           <h2>Dividir em Unidades de Contexto</h2>
           <p id="context-material-label" class="context-material"></p>

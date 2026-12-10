@@ -28,6 +28,18 @@ _Avoid_: Pasta, coleção, grupo genérico
 Subdivisão temática dentro de uma categoria que detalha nuances ou dimensões específicas dos códigos agrupados.
 _Avoid_: Subpasta, subgrupo
 
+**Sugestão de IA**:
+Proposta preliminar de Unidade de Registro, Código, Categoria ou Subcategoria feita pela inteligência artificial para que o pesquisador revise. A sugestão nunca é aceita automaticamente.
+_Avoid_: Resultado final, classificação automática, verdade da IA
+
+**Trecho em Atenção (Quarentena)**:
+Citação ou sugestão que a verificação local não conseguiu confirmar literalmente no texto original, por paráfrase, ambiguidade ou resposta fora do contrato. Fica retida para revisão em vez de ser gravada como sugestão.
+_Avoid_: Erro descartado, lixo, exclusão automática
+
+**Validação**:
+Decisão humana de aceitar, editar ou rejeitar cada sugestão, com preservação da justificativa e do vínculo com o trecho original.
+_Avoid_: Aprovação automática, revisão da IA
+
 ## Papéis e Governança
 
 **Protagonismo do Pesquisador**:
