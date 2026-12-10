@@ -62,7 +62,7 @@ function exactAnchors(
   if (first === -1) {
     return { prefix: null, suffix: null };
   }
-  const second = text.indexOf(quote, first + quote.length);
+  const second = text.indexOf(quote, first + 1);
   if (second === -1) {
     return { prefix: null, suffix: null };
   }

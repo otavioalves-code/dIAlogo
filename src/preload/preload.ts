@@ -23,7 +23,7 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.splitContextUnit, materialId, offset),
   moveBoundary: (materialId, unitId, offset) =>
     invoke(IPC_CHANNELS.moveContextBoundary, materialId, unitId, offset),
-  getAiSettings: () => invoke(IPC_CHANNELS.getAiSettings),
+  getAiSettings: (provider) => invoke(IPC_CHANNELS.getAiSettings, provider),
   saveAiSettings: (request) =>
     invoke(IPC_CHANNELS.saveAiSettings, request),
   clearAiKey: (provider) => invoke(IPC_CHANNELS.clearAiKey, provider),

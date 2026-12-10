@@ -8,10 +8,11 @@ IA e conferir o resumo antes da validação.
 
 > **Privacidade:** use somente dados fictícios, sintéticos ou anonimizados.
 > O dIAlogo não anonimiza textos automaticamente e não envia dados para
-> servidores próprios. Na geração por IA, **somente o texto, o código e o título
-> do material selecionado** são enviados ao provedor escolhido por você; o restante
-> da análise fica no arquivo `.dialogo.sqlite` do pesquisador. A chave de API
-> nunca é gravada no projeto nem no Git.
+> servidores próprios. Na geração por IA, ao provedor escolhido são enviados o
+> **texto, o código e o título do material selecionado**, identificadores das
+> Unidades de Contexto e os Códigos e Categorias de referência já existentes ou
+> informados por você; o restante da análise fica no arquivo `.dialogo.sqlite`
+> do pesquisador. A chave de API nunca é gravada no projeto nem no Git.
 
 ## Requisitos
 

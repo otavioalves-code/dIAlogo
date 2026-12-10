@@ -750,4 +750,111 @@ describe('janela Electron ponta a ponta', () => {
       db.close();
     }
   });
+
+  it('consulta chave por provedor e limpar chave preserva edições não salvas', async () => {
+    const keyUserData = tempDir('dialogo-keys-');
+    let app: ElectronApplication | null = null;
+    try {
+      writeTxt(
+        keyUserData,
+        'ai-keys.json',
+        JSON.stringify({ openai: 'YQ==', anthropic: 'Yg==' }),
+      );
+      writeTxt(
+        keyUserData,
+        'ai-settings.json',
+        JSON.stringify({
+          provider: 'openai',
+          model: 'modelo-salvo',
+          baseUrl: 'https://api.openai.com/v1',
+        }),
+      );
+
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: keyUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      const keyStatus = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const hasStoredKey = async (provider?: 'openai' | 'anthropic' | 'local') => {
+          const result = await api.getAiSettings(provider);
+          if (!result.ok) {
+            throw new Error(result.message);
+          }
+          return result.value.hasStoredKey;
+        };
+        return {
+          savedProvider: await hasStoredKey(),
+          openai: await hasStoredKey('openai'),
+          anthropic: await hasStoredKey('anthropic'),
+          local: await hasStoredKey('local'),
+        };
+      });
+      expect(keyStatus).toEqual({
+        savedProvider: true,
+        openai: true,
+        anthropic: true,
+        local: false,
+      });
+
+      await page.evaluate(() => {
+        const welcome = document.getElementById('welcome-screen');
+        const workspace = document.getElementById('workspace-screen');
+        if (welcome) {
+          welcome.hidden = true;
+        }
+        if (workspace) {
+          workspace.hidden = false;
+        }
+      });
+      await page.getByTestId('ai-provider').selectOption('anthropic');
+      await page.waitForFunction(() => {
+        const button = document.querySelector(
+          '[data-testid="clear-ai-key"]',
+        ) as HTMLButtonElement | null;
+        return button?.disabled === false;
+      });
+      await page.getByTestId('ai-model').fill('modelo-nao-salvo');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('https://api.anthropic.com/v1-nao-salvo');
+      await page.getByTestId('ai-api-key').fill('chave-ficticia-nao-salva');
+      await page.getByTestId('ai-remember-key').uncheck();
+
+      await page.getByTestId('clear-ai-key').click();
+      await page.waitForFunction(() => {
+        const button = document.querySelector(
+          '[data-testid="clear-ai-key"]',
+        ) as HTMLButtonElement | null;
+        return button?.disabled === true;
+      });
+
+      expect(await page.getByTestId('ai-provider').inputValue()).toBe('anthropic');
+      expect(await page.getByTestId('ai-model').inputValue()).toBe(
+        'modelo-nao-salvo',
+      );
+      expect(await page.getByTestId('ai-base-url').inputValue()).toBe(
+        'https://api.anthropic.com/v1-nao-salvo',
+      );
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe(
+        'chave-ficticia-nao-salva',
+      );
+      expect(await page.getByTestId('ai-remember-key').isChecked()).toBe(false);
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(keyUserData, { recursive: true, force: true });
+    }
+  });
 });

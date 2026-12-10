@@ -43,7 +43,7 @@ export function normalizeBaseUrl(
   }
   if (provider !== 'local' && url.protocol !== 'https:') {
     throw new UserFacingError(
-      'Por segurança, provedores em nuvem precisam usar um endereço https://. Para um servidor local, escolha o provedor "Modelo local".',
+      'Por segurança, provedores em nuvem precisam usar um endereço https://. Para um servidor local, escolha o provedor "Modelo local compatível com OpenAI".',
     );
   }
   return candidate.replace(/\/+$/, '');

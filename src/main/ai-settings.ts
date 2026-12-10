@@ -95,11 +95,14 @@ function encryptionAvailable(): boolean {
   }
 }
 
-function hasStoredKey(provider: AiProviderKind): boolean {
+export function hasStoredKey(provider: AiProviderKind): boolean {
   return Boolean(readKeys()[provider]);
 }
 
-function settingsView(preferences: StoredPreferences): AiSettingsView {
+function settingsView(
+  preferences: StoredPreferences,
+  keyProvider: AiProviderKind = preferences.provider,
+): AiSettingsView {
   const available = encryptionAvailable();
   const simulator = isSimulatorMode();
   let warning = '';
@@ -112,15 +115,16 @@ function settingsView(preferences: StoredPreferences): AiSettingsView {
   }
   return {
     ...preferences,
-    hasStoredKey: hasStoredKey(preferences.provider),
+    hasStoredKey: hasStoredKey(keyProvider),
     simulator,
     encryptionAvailable: available,
     warning,
   };
 }
 
-export function getAiSettings(): AiSettingsView {
-  return settingsView(readPreferences());
+export function getAiSettings(provider?: AiProviderKind): AiSettingsView {
+  const preferences = readPreferences();
+  return settingsView(preferences, provider ?? preferences.provider);
 }
 
 export function saveAiSettings(
@@ -165,7 +169,7 @@ export function clearAiKey(provider: AiProviderKind): AiSettingsView {
     delete keys[provider];
     writeJson(keysFile(), keys);
   }
-  return getAiSettings();
+  return getAiSettings(provider);
 }
 
 /**

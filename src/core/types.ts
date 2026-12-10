@@ -217,7 +217,7 @@ export interface DialogoBridge {
     unitId: string,
     offset: number,
   ): Promise<Result<ContextUnitView[]>>;
-  getAiSettings(): Promise<Result<AiSettingsView>>;
+  getAiSettings(provider?: AiProviderKind): Promise<Result<AiSettingsView>>;
   saveAiSettings(request: SaveAiSettingsRequest): Promise<Result<AiSettingsView>>;
   clearAiKey(provider: AiProviderKind): Promise<Result<AiSettingsView>>;
   getPendingGeneration(

@@ -233,10 +233,13 @@ function truncate(value: string, max: number): string {
 }
 
 function safeJson(value: unknown, max = 6000): string {
-  let serialized: string;
+  let serialized: string | undefined;
   try {
     serialized = JSON.stringify(value);
   } catch {
+    return JSON.stringify({ erro: 'Não foi possível serializar o conteúdo.' });
+  }
+  if (serialized === undefined) {
     return JSON.stringify({ erro: 'Não foi possível serializar o conteúdo.' });
   }
   if (serialized.length <= max) {

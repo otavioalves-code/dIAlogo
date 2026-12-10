@@ -379,8 +379,10 @@ async function handleClearAiKey(): Promise<void> {
   const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
   try {
     const settings = await unwrap(api.clearAiKey(provider));
-    applyAiSettings(settings);
-    element<HTMLInputElement>('ai-remember-key').checked = false;
+    // Não chamar applyAiSettings: apenas remover a chave guardada não pode
+    // sobrescrever provedor, modelo, endereço ou outras edições ainda não salvas.
+    hasStoredKey = settings.hasStoredKey;
+    updateClearKeyState();
     setMessage(
       element('ai-settings-message'),
       'Chave guardada removida deste computador para este provedor.',
@@ -393,15 +395,17 @@ async function handleClearAiKey(): Promise<void> {
 
 async function refreshStoredKeyState(provider: AiProviderKind): Promise<void> {
   try {
-    const settings = await unwrap(api.getAiSettings());
-    if (settings.provider === provider) {
-      hasStoredKey = settings.hasStoredKey;
-      element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
-      updateClearKeyState();
-      if (settings.hasStoredKey) {
-        element('ai-settings-message').textContent =
-          'Há uma chave guardada para este provedor. Deixe o campo em branco para usá-la.';
-      }
+    const settings = await unwrap(api.getAiSettings(provider));
+    const currentlySelected = element<HTMLSelectElement>('ai-provider').value;
+    if (currentlySelected !== provider) {
+      return;
+    }
+    hasStoredKey = settings.hasStoredKey;
+    element<HTMLInputElement>('ai-remember-key').checked = settings.hasStoredKey;
+    updateClearKeyState();
+    if (settings.hasStoredKey) {
+      element('ai-settings-message').textContent =
+        'Há uma chave guardada para este provedor. Deixe o campo em branco para usá-la.';
     }
   } catch {
     // A configuração ainda será validada ao salvar ou gerar.
@@ -463,7 +467,20 @@ async function handleGenerateSuggestions(): Promise<void> {
   const typedKey = element<HTMLInputElement>('ai-api-key').value.trim();
   const remember = element<HTMLInputElement>('ai-remember-key').checked;
 
-  if (!simulatorMode && provider !== 'local' && !typedKey && !hasStoredKey) {
+  let providerHasStoredKey = hasStoredKey;
+  if (!simulatorMode && provider !== 'local' && !typedKey) {
+    try {
+      const keySettings = await unwrap(api.getAiSettings(provider));
+      providerHasStoredKey = keySettings.hasStoredKey;
+      hasStoredKey = providerHasStoredKey;
+      updateClearKeyState();
+    } catch (error) {
+      showError(element('ai-message'), error);
+      return;
+    }
+  }
+
+  if (!simulatorMode && provider !== 'local' && !typedKey && !providerHasStoredKey) {
     setMessage(
       element('ai-message'),
       'Informe a chave de API do provedor escolhido antes de gerar as sugestões.',

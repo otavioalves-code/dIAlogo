@@ -154,7 +154,10 @@ export function registerIpcHandlers(): void {
       requireProject().moveBoundary(materialId, unitId, offset),
   );
 
-  handle(IPC_CHANNELS.getAiSettings, (): AiSettingsView => readAiSettings());
+  handle(
+    IPC_CHANNELS.getAiSettings,
+    (provider?: AiProviderKind): AiSettingsView => readAiSettings(provider),
+  );
 
   handle(
     IPC_CHANNELS.saveAiSettings,
