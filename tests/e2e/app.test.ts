@@ -1702,6 +1702,66 @@ describe('janela Electron ponta a ponta', () => {
           .textContent(),
       ).toBe('1');
 
+      // A barra de ações deve começar escondida até o pesquisador escolher um nó.
+      expect(await page.getByTestId('tree-actions').isVisible()).toBe(false);
+
+      // Soltar o Código na própria Subcategoria não pode subir o nó para a Categoria.
+      await page.evaluate(() => {
+        const source = document.querySelector<HTMLElement>(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+        );
+        const target = document.querySelector<HTMLElement>(
+          '[data-testid="tree-node"][data-node-type="subcategory"][data-node-name="Escuta"] > .tree-node-row',
+        );
+        if (!source || !target) {
+          throw new Error('Nós do teste de arraste não encontrados');
+        }
+        const data = new DataTransfer();
+        const fire = (node: HTMLElement, type: string): void => {
+          node.dispatchEvent(
+            new DragEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              dataTransfer: data,
+            }),
+          );
+        };
+        fire(source, 'dragstart');
+        fire(target, 'dragover');
+        fire(target, 'drop');
+        fire(source, 'dragend');
+      });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="category-tree-message"]')
+            ?.textContent?.includes('já está no destino escolhido') === true,
+      );
+      await page.waitForTimeout(300);
+      expect(
+        await page.evaluate(() => {
+          const subcategory = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="tree-node"][data-node-type="subcategory"]',
+            ),
+          ).find((node) => node.dataset.nodeName === 'Escuta');
+          const root = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="tree-node"][data-node-type="category"]',
+            ),
+          ).find((node) => node.dataset.nodeName === 'Comunicação');
+          const insideSubcategory =
+            subcategory?.querySelector(
+              '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+            ) !== null;
+          const directCode =
+            root?.querySelector(
+              ':scope > ul.tree-children > li[data-node-type="code"][data-node-name="Escuta ativa"]',
+            ) !== null;
+          return { insideSubcategory, directCode };
+        }),
+      ).toEqual({ insideSubcategory: true, directCode: false });
+
       // A árvore nunca passa de Categoria > Subcategoria > Código.
       expect(
         await page.evaluate(() =>
@@ -1713,12 +1773,80 @@ describe('janela Electron ponta a ponta', () => {
         ),
       ).toBe(true);
 
+      // Arrastar um Código que está dentro de uma Subcategoria usa o Código,
+      // não a Subcategoria ancestral, como item movido.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+        )
+        .dragTo(
+          page.locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row',
+          ),
+        );
+      await page.waitForFunction(() => {
+        const root = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="tree-node"][data-node-type="category"]',
+          ),
+        ).find((node) => node.dataset.nodeName === 'Experiência de cuidado');
+        return (
+          root?.querySelector(
+            ':scope > ul.tree-children > li[data-node-type="code"][data-node-name="Escuta ativa"]',
+          ) !== null
+        );
+      });
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('3');
+
+      // Volta o Código para a Subcategoria pelo menu “Mover para…”.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"] [data-testid="tree-node-label"]',
+        )
+        .click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="tree-detail-title"]')
+            ?.textContent === 'Escuta ativa',
+      );
+      await page.getByTestId('tree-move').click();
+      await page
+        .getByTestId('move-target')
+        .selectOption({ label: 'Comunicação > Escuta' });
+      await page.getByTestId('move-confirm').click();
+      await page.waitForFunction(() => {
+        const subcategory = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="tree-node"][data-node-type="subcategory"]',
+          ),
+        ).find((node) => node.dataset.nodeName === 'Escuta');
+        return (
+          subcategory?.querySelector(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+          ) !== null
+        );
+      });
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('2');
+
       await acolhimento.click();
       await page.waitForFunction(
         () =>
           document.querySelector('[data-testid="tree-detail-title"]')
             ?.textContent === 'Acolhimento',
       );
+      expect(await page.getByTestId('tree-actions').isVisible()).toBe(true);
       expect(await page.getByTestId('tree-evidence-item').count()).toBe(2);
       expect(
         await page.getByTestId('tree-evidence-context').first().textContent(),
@@ -1886,6 +2014,8 @@ describe('janela Electron ponta a ponta', () => {
           )
           .all() as Array<{ action_type: string }>;
         expect(audit.map((row) => row.action_type)).toEqual([
+          'reagrupar',
+          'reagrupar',
           'renomear',
           'reagrupar',
           'reagrupar',

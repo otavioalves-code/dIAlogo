@@ -311,6 +311,24 @@ describe('árvore de categorias (etapa 6)', () => {
     ).toBe(0);
     expect(project.getCategoryNodeEvidence(code.id).evidence).toHaveLength(2);
 
+    const moveAudit = rows<{
+      before_state_json: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT before_state_json, after_state_json
+       FROM researcher_decisions_log WHERE action_type = 'reagrupar'`,
+    );
+    expect(moveAudit).toHaveLength(1);
+    expect(JSON.parse(moveAudit[0]!.before_state_json)).toMatchObject({
+      codigo_id: code.id,
+      categoria_caminho: 'Experiência de cuidado > Recepção',
+    });
+    expect(JSON.parse(moveAudit[0]!.after_state_json)).toMatchObject({
+      codigo_id: code.id,
+      categoria_caminho: 'Organização do cuidado',
+    });
+
     tree = project.moveCategoryNode({
       nodeType: 'category',
       nodeId: reception.id,
@@ -351,6 +369,14 @@ describe('árvore de categorias (etapa 6)', () => {
       }),
     ).toThrow(/não encontrada/i);
 
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'category',
+        nodeId: reception.id,
+        targetCategoryId: reception.id,
+      }),
+    ).toThrow(/Categoria principal/i);
+
     // A Subcategoria continua no segundo nível e nenhum Código ganhou filhos.
     tree = project.getCategoryTree();
     const levels = rows<{ level: number; parent_id: string | null }>(
@@ -377,6 +403,25 @@ describe('árvore de categorias (etapa 6)', () => {
     expect(tree.uncategorizedCodes.map((node) => node.id)).toEqual([code.id]);
     expect(findNode(project, code.id)?.validatedCount).toBe(2);
     expect(project.getCategoryNodeEvidence(code.id).evidence).toHaveLength(2);
+
+    const moveAuditFinal = rows<{
+      before_state_json: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT before_state_json, after_state_json
+       FROM researcher_decisions_log WHERE action_type = 'reagrupar'
+       ORDER BY created_at ASC, rowid ASC`,
+    );
+    expect(moveAuditFinal).toHaveLength(3);
+    expect(JSON.parse(moveAuditFinal[2]!.before_state_json)).toMatchObject({
+      codigo_id: code.id,
+      categoria_caminho: 'Organização do cuidado',
+    });
+    expect(JSON.parse(moveAuditFinal[2]!.after_state_json)).toMatchObject({
+      codigo_id: code.id,
+      categoria_caminho: 'Sem categoria',
+    });
   });
 
   it('renomeia um Código preservando vínculos e registrando auditoria', async () => {

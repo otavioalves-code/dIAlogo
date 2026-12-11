@@ -2119,9 +2119,6 @@ function renderCategoryTree(): void {
     }
     uncategorizedCodes.append(list);
   }
-  if (hasCodes) {
-    attachUncategorizedDropHandlers();
-  }
 }
 
 function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
@@ -2177,6 +2174,7 @@ function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
   if (draggable) {
     item.draggable = true;
     item.addEventListener('dragstart', (event) => {
+      event.stopPropagation();
       const payload = {
         nodeType: node.kind === 'code' ? ('code' as const) : ('category' as const),
         nodeId: node.id,
@@ -2192,7 +2190,8 @@ function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
       }
       item.classList.add('is-dragging');
     });
-    item.addEventListener('dragend', () => {
+    item.addEventListener('dragend', (event) => {
+      event.stopPropagation();
       treeDragPayload = null;
       item.classList.remove('is-dragging');
       document
@@ -2208,6 +2207,7 @@ function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
         return;
       }
       event.preventDefault();
+      event.stopPropagation();
       if (event.dataTransfer) {
         event.dataTransfer.dropEffect = 'move';
       }
@@ -2218,6 +2218,7 @@ function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
     });
     item.addEventListener('drop', (event) => {
       event.preventDefault();
+      event.stopPropagation();
       item.classList.remove('is-drop-target');
       const payload = readTreeDragPayload(event) ?? treeDragPayload;
       if (!payload || payload.nodeId === node.id) {
@@ -2279,6 +2280,7 @@ function attachUncategorizedDropHandlers(): void {
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = 'move';
     }
@@ -2289,6 +2291,7 @@ function attachUncategorizedDropHandlers(): void {
   });
   zone.addEventListener('drop', (event) => {
     event.preventDefault();
+    event.stopPropagation();
     zone.classList.remove('is-drop-target');
     const payload = readTreeDragPayload(event) ?? treeDragPayload;
     if (!payload) {
@@ -2436,7 +2439,7 @@ async function openEvidenceInText(evidence: CategoryEvidenceView): Promise<void>
       unit.suggestions.find(
         (suggestion) =>
           suggestion.registrationUnitId === evidence.registrationUnitId,
-      )?.suggestionId ?? unit.suggestions[0]?.suggestionId ?? null;
+      )?.suggestionId ?? null;
     validationEditDraft = null;
     validationLastFocusUnitId = null;
     renderValidation();
@@ -2870,6 +2873,7 @@ function wireEvents(): void {
   element('reload-category-tree').addEventListener('click', () => {
     void refreshCategoryTree(true);
   });
+  attachUncategorizedDropHandlers();
   element('tree-move').addEventListener('click', openMoveDialog);
   element('tree-rename').addEventListener('click', openRenameDialog);
   element('tree-merge').addEventListener('click', openMergeDialog);
