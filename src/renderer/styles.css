@@ -526,6 +526,9 @@ progress {
 }
 
 .validation-legend {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;

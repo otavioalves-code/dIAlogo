@@ -1184,6 +1184,11 @@ describe('janela Electron ponta a ponta', () => {
       );
       expect(await page.getByTestId('validation-context').count()).toBe(3);
       expect(await page.getByTestId('validation-legend-item').count()).toBe(1);
+      expect(
+        await page.getByTestId('validation-legend').evaluate(
+          (element) => getComputedStyle(element).position,
+        ),
+      ).toBe('sticky');
       expect(await page.getByTestId('validation-score-accepted').textContent()).toBe(
         '0',
       );
@@ -1214,6 +1219,22 @@ describe('janela Electron ponta a ponta', () => {
           .count(),
       ).toBeGreaterThan(0);
 
+      await page
+        .locator(
+          '[data-testid="validation-context"][data-position="next"] [data-testid="validation-highlight"]',
+        )
+        .first()
+        .click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-message').textContent()).toContain(
+        'Concluir e ir para o próximo contexto',
+      );
+      expect(await page.getByTestId('validation-card-code').textContent()).toBe(
+        'Acolhimento',
+      );
+
       await page.getByTestId('validation-next').click();
       expect(await page.getByTestId('validation-step').textContent()).toBe(
         'Unidade de Contexto 2 de 3',
@@ -1227,7 +1248,62 @@ describe('janela Electron ponta a ponta', () => {
         'Unidade de Contexto 2 de 3',
       );
 
-      const blocked = await page.evaluate(async () => {
+      await page.getByTestId('validation-edit').click();
+      await page.getByTestId('validation-edit-code').fill('Escuta ativa');
+      await page
+        .getByTestId('validation-edit-category')
+        .fill('Comunicação');
+      await page.getByTestId('validation-edit-subcategory').fill('Escuta');
+
+      const outOfBoundsSelection = await page.evaluate(() => {
+        const focus = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        const next = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-position="next"]',
+        );
+        const focusText = focus?.querySelector<HTMLElement>('[data-unit-text]');
+        const nextText = next?.querySelector<HTMLElement>('[data-unit-text]');
+        if (!focus || !next || !focusText || !nextText) {
+          throw new Error('Unidades vizinhas não encontradas');
+        }
+        const firstTextNode = (root: HTMLElement): Node | null => {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node && !node.textContent?.trim()) {
+            node = walker.nextNode();
+          }
+          return node;
+        };
+        const startNode = firstTextNode(focusText);
+        const endNode = firstTextNode(nextText);
+        if (!startNode || !endNode || !endNode.textContent) {
+          throw new Error('Texto das Unidades vizinhas não encontrado');
+        }
+        const range = document.createRange();
+        range.setStart(startNode, 0);
+        range.setEnd(endNode, Math.min(4, endNode.textContent.length));
+        const selected = window.getSelection();
+        selected?.removeAllRanges();
+        selected?.addRange(range);
+        focusText.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return { focusEnd: Number(focus.dataset.endOffset) };
+      });
+      expect(Number.isInteger(outOfBoundsSelection.focusEnd)).toBe(true);
+
+      await page.getByTestId('validation-save-edit').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-message"]')
+            ?.textContent?.includes(
+              'ultrapassa os limites da Unidade de Contexto',
+            ) === true,
+      );
+      expect(await page.getByTestId('validation-score-edited').textContent()).toBe(
+        '0',
+      );
+      const unchanged = await page.evaluate(async () => {
         const api = window.dialogo;
         if (!api) {
           throw new Error('Bridge indisponível');
@@ -1246,28 +1322,20 @@ describe('janela Electron ponta a ponta', () => {
         if (!queue.ok) {
           throw new Error(queue.message);
         }
-        const unit = queue.value.units[1];
-        const suggestion = unit?.suggestions[0];
-        if (!unit || !suggestion) {
-          throw new Error('Unidade 2 sem sugestão para testar o limite');
-        }
-        const result = await api.editSuggestion({
-          suggestionId: suggestion.suggestionId,
-          codeName: 'Fora da unidade',
-          categoryName: 'Categoria indevida',
-          subcategoryName: '',
-          startOffset: unit.startOffset,
-          endOffset: unit.endOffset + 1,
-        });
-        return result.ok
-          ? { ok: true, message: '' }
-          : { ok: false, message: result.message };
+        const suggestion = queue.value.units[1]?.suggestions[0];
+        return {
+          decisionStatus: suggestion?.decisionStatus,
+          reviewStatus: suggestion?.reviewStatus,
+          codeName: suggestion?.codeName,
+        };
       });
-      expect(blocked.ok).toBe(false);
-      expect(blocked.message).toContain(
-        'ultrapassa os limites da Unidade de Contexto',
-      );
+      expect(unchanged).toEqual({
+        decisionStatus: 'pendente',
+        reviewStatus: 'pendente_ia',
+        codeName: 'Acolhimento',
+      });
 
+      await page.getByTestId('validation-cancel-edit').click();
       await page.getByTestId('validation-edit').click();
       await page.getByTestId('validation-edit-code').fill('Escuta ativa');
       await page

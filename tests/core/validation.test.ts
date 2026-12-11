@@ -366,6 +366,94 @@ describe('fila guiada de validação (etapa 5b)', () => {
     });
   });
 
+  it('reaproveita Código existente no Aceitar sem recategorizar e o Editar continua aplicando', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, (_unit, callIndex) => {
+      if (callIndex === 0) {
+        return { codeName: 'Acolhimento', categoryName: 'Categoria A' };
+      }
+      if (callIndex === 1) {
+        return { codeName: 'Acolhimento', categoryName: 'Categoria B' };
+      }
+      return { codeName: 'Outro código', categoryName: 'Categoria C' };
+    });
+
+    const queue = project.getValidationQueue(materialId);
+    const first = queue.units[0]!.suggestions[0]!;
+    const second = queue.units[1]!.suggestions[0]!;
+    project.acceptSuggestion(first.suggestionId);
+
+    const codeBefore = rows<{
+      id: string;
+      name: string;
+      category_id: string | null;
+      color_hex: string;
+      origin_type: string;
+    }>(
+      project.filePath,
+      `SELECT id, name, category_id, color_hex, origin_type
+       FROM codes WHERE name = 'Acolhimento'`,
+    )[0]!;
+    expect(codeBefore.origin_type).toBe('indutivo');
+    expect(codeBefore.category_id).toBeTruthy();
+
+    project.acceptSuggestion(second.suggestionId);
+
+    const codeAfter = rows<{
+      id: string;
+      name: string;
+      category_id: string | null;
+      color_hex: string;
+      origin_type: string;
+    }>(
+      project.filePath,
+      `SELECT id, name, category_id, color_hex, origin_type
+       FROM codes WHERE name = 'Acolhimento'`,
+    )[0];
+    expect(codeAfter).toEqual(codeBefore);
+    expect(
+      rows<{ name: string }>(
+        project.filePath,
+        'SELECT name FROM categories ORDER BY name ASC',
+      ).map((category) => category.name),
+    ).toEqual(['Categoria A']);
+    expect(
+      rows<{ code_id: string; total: number }>(
+        project.filePath,
+        `SELECT code_id, COUNT(*) AS total FROM unit_codes
+         GROUP BY code_id`,
+      ),
+    ).toEqual([{ code_id: codeBefore.id, total: 2 }]);
+
+    const unit = project.getValidationQueue(materialId).units[1]!;
+    project.editSuggestion({
+      suggestionId: second.suggestionId,
+      codeName: 'Acolhimento',
+      categoryName: 'Categoria B',
+      subcategoryName: 'Sub B',
+      startOffset: unit.startOffset,
+      endOffset: unit.endOffset - 1,
+    });
+    const codeEdited = rows<{ category_name: string }>(
+      project.filePath,
+      `SELECT cat.name AS category_name
+       FROM codes c JOIN categories cat ON cat.id = c.category_id
+       WHERE c.name = 'Acolhimento'`,
+    )[0];
+    expect(codeEdited).toEqual({ category_name: 'Sub B' });
+    expect(
+      rows<{ name: string; level: number }>(
+        project.filePath,
+        `SELECT name, level FROM categories
+         WHERE name IN ('Categoria B', 'Sub B')
+         ORDER BY level ASC`,
+      ),
+    ).toEqual([
+      { name: 'Categoria B', level: 1 },
+      { name: 'Sub B', level: 2 },
+    ]);
+  });
+
   it('edita Código, Categoria e recorte e guarda o estado antes/depois', async () => {
     const { project, materialId, materialText } = await importedProject();
     await generate(project, materialId, defaultSpec);
@@ -647,5 +735,19 @@ describe('fila guiada de validação (etapa 5b)', () => {
         entry.colorHex,
       );
     }
+
+    for (const unit of queue.units.slice(-3)) {
+      const suggestion = unit.suggestions[0];
+      if (!suggestion) {
+        throw new Error('Sugestão sintética não encontrada na unidade');
+      }
+      project.rejectSuggestion(suggestion.suggestionId);
+    }
+    const filtered = project.getValidationQueue(materialId);
+    expect(filtered.legend).toHaveLength(7);
+    expect(filtered.paletteOverflow).toBe(false);
+    expect(filtered.legend.map((entry) => entry.categoryName)).not.toContain(
+      'Categoria 10',
+    );
   });
 });

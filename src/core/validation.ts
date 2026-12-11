@@ -277,18 +277,22 @@ export function getValidationQueue(
     }
     counts.total += 1;
 
-    const legendKey = categoryName;
-    const entry = legend.get(legendKey);
-    if (entry) {
-      entry.suggestionCount += 1;
-    } else {
-      legend.set(legendKey, {
-        categoryName,
-        colorHex: color.hex,
-        colorLabel: color.label,
-        suggestionCount: 1,
-        uncategorized: !categoryName,
-      });
+    // A legenda e o aviso de paleta acompanham apenas o que está visível no
+    // texto: uma Categoria cujos grifos foram todos rejeitados sai da legenda.
+    if (status !== 'rejeitada') {
+      const legendKey = categoryName;
+      const entry = legend.get(legendKey);
+      if (entry) {
+        entry.suggestionCount += 1;
+      } else {
+        legend.set(legendKey, {
+          categoryName,
+          colorHex: color.hex,
+          colorLabel: color.label,
+          suggestionCount: 1,
+          uncategorized: !categoryName,
+        });
+      }
     }
   }
 
@@ -327,12 +331,19 @@ function nextDisplayOrder(
   return Number(row?.next ?? 0);
 }
 
+interface ExistingCodeRow {
+  id: string;
+  category_id: string | null;
+  color_hex: string;
+}
+
 function ensureCategoryAndCode(
   db: DatabaseSync,
   projectId: string,
   codeNameValue: string,
   categoryNameValue: string,
   subcategoryNameValue: string,
+  options: { updateExistingCode: boolean },
 ): CategoryLink {
   const codeName = codeNameValue.trim();
   const categoryName = categoryNameValue.trim();
@@ -345,6 +356,51 @@ function ensureCategoryAndCode(
       'Informe a Categoria principal antes de criar uma Subcategoria (máximo de 2 níveis).',
     );
   }
+
+  const existingCode = db
+    .prepare(
+      `SELECT id, category_id, color_hex FROM codes
+       WHERE project_id = ? AND name = ?
+       ORDER BY created_at ASC, id ASC LIMIT 1`,
+    )
+    .get(projectId, codeName) as ExistingCodeRow | undefined;
+
+  // No Aceitar, um Código já existente é apenas vinculado: a Categoria, a cor e
+  // a origem escolhidas anteriormente pelo pesquisador permanecem intactas.
+  if (existingCode?.id && !options.updateExistingCode) {
+    const categoryId = existingCode.category_id
+      ? String(existingCode.category_id)
+      : null;
+    let rootCategoryId: string | null = null;
+    if (categoryId) {
+      const category = db
+        .prepare(
+          `SELECT id, parent_id, level FROM categories
+           WHERE id = ? AND project_id = ?`,
+        )
+        .get(categoryId, projectId) as
+        | { id: string; parent_id: string | null; level: number }
+        | undefined;
+      if (category) {
+        if (Number(category.level) === 1) {
+          rootCategoryId = String(category.id);
+        } else if (category.parent_id) {
+          rootCategoryId = String(category.parent_id);
+        }
+      }
+    }
+    const hex = normalizeHex(String(existingCode.color_hex));
+    return {
+      codeId: String(existingCode.id),
+      codeName,
+      categoryId,
+      rootCategoryId,
+      categoryName,
+      subcategoryName,
+      color: { hex, label: colorLabelForHex(hex) },
+    };
+  }
+
   const color = categoryColor(db, projectId, categoryName);
 
   let rootCategoryId: string | null = null;
@@ -407,14 +463,6 @@ function ensureCategoryAndCode(
       }
     }
   }
-
-  const existingCode = db
-    .prepare(
-      `SELECT id FROM codes
-       WHERE project_id = ? AND name = ?
-       ORDER BY created_at ASC, id ASC LIMIT 1`,
-    )
-    .get(projectId, codeName) as { id?: string } | undefined;
 
   let codeId: string;
   if (existingCode?.id) {
@@ -579,6 +627,7 @@ export function acceptSuggestion(
         row.proposed_code_name,
         row.proposed_category_name,
         row.proposed_subcategory_name,
+        { updateExistingCode: false },
       );
       db.prepare(
         `UPDATE registration_units
@@ -714,6 +763,7 @@ export function editSuggestion(
         codeName,
         categoryName,
         subcategoryName,
+        { updateExistingCode: true },
       );
       // O trigger do SQLite confere a contenção na Unidade de Contexto. Se o
       // recorte passar das pontas, a transação inteira é revertida.

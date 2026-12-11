@@ -1502,6 +1502,14 @@ function openValidationSuggestion(suggestionId: string): void {
   if (!unit) {
     return;
   }
+  const targetIndex = queue.units.findIndex((item) => item.id === unit.id);
+  if (targetIndex > validationFocusIndex()) {
+    setValidationMessage(
+      'Esta Unidade de Contexto ainda não está em foco. Use “Concluir e ir para o próximo contexto” para avançar.',
+      'info',
+    );
+    return;
+  }
   if (
     validationEditDraft &&
     validationEditDraft.suggestionId !== suggestionId
@@ -1551,14 +1559,21 @@ function rangeOffsetsInUnit(
 ): { start: number; end: number } | null {
   const startSpan = unitTextSpanFor(range.startContainer);
   const endSpan = unitTextSpanFor(range.endContainer);
-  if (!startSpan || !endSpan || startSpan !== endSpan) {
+  if (!startSpan || !endSpan) {
     return null;
   }
-  if (startSpan.dataset.unitId !== unit.id) {
+  const startBase = Number(startSpan.dataset.start);
+  const endBase = Number(endSpan.dataset.start);
+  if (!Number.isInteger(startBase) || !Number.isInteger(endBase)) {
     return null;
   }
-  const base = Number(startSpan.dataset.start);
-  if (!Number.isInteger(base)) {
+  // A seleção pode atravessar a borda da Unidade em foco; nesse caso os offsets
+  // passam dos limites e o SQLite bloqueia a gravação com uma explicação. Só
+  // ignoramos seleções que não tocam a Unidade em foco.
+  if (
+    startSpan.dataset.unitId !== unit.id &&
+    endSpan.dataset.unitId !== unit.id
+  ) {
     return null;
   }
   try {
@@ -1568,8 +1583,8 @@ function rangeOffsetsInUnit(
     const endPrefix = document.createRange();
     endPrefix.selectNodeContents(endSpan);
     endPrefix.setEnd(range.endContainer, range.endOffset);
-    const start = base + countCodePoints(startPrefix.toString());
-    const end = base + countCodePoints(endPrefix.toString());
+    const start = startBase + countCodePoints(startPrefix.toString());
+    const end = endBase + countCodePoints(endPrefix.toString());
     return { start, end };
   } catch {
     return null;
