@@ -1705,6 +1705,12 @@ describe('janela Electron ponta a ponta', () => {
       // A barra de ações deve começar escondida até o pesquisador escolher um nó.
       expect(await page.getByTestId('tree-actions').isVisible()).toBe(false);
 
+      // A mensagem de lista vazia fica fora do contêiner com role="tree".
+      expect(await page.getByTestId('uncategorized-empty').isVisible()).toBe(true);
+      expect(
+        await page.locator('[data-testid="uncategorized-codes"] p').count(),
+      ).toBe(0);
+
       // Soltar o Código na própria Subcategoria não pode subir o nó para a Categoria.
       await page.evaluate(() => {
         const source = document.querySelector<HTMLElement>(

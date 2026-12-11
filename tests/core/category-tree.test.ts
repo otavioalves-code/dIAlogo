@@ -134,6 +134,23 @@ function defaultSpec(_unit: PromptUnit, callIndex: number): CandidateSpec {
       };
 }
 
+function twoSubcategorySpec(
+  _unit: PromptUnit,
+  callIndex: number,
+): CandidateSpec {
+  return callIndex % 2 === 0
+    ? {
+        codeName: 'Acolhimento',
+        categoryName: 'Experiência de cuidado',
+        subcategoryName: 'Recepção',
+      }
+    : {
+        codeName: 'Continuidade do cuidado',
+        categoryName: 'Organização do cuidado',
+        subcategoryName: 'Continuidade',
+      };
+}
+
 function acceptAll(project: DialogoProject, materialId: string): void {
   const queue = project.getValidationQueue(materialId);
   for (const unit of queue.units) {
@@ -278,7 +295,7 @@ describe('árvore de categorias (etapa 6)', () => {
 
   it('move Códigos e Subcategorias sem criar ciclo nem terceiro nível', async () => {
     const { project, materialId } = await importedProject();
-    await generate(project, materialId, defaultSpec);
+    await generate(project, materialId, twoSubcategorySpec);
     acceptAll(project, materialId);
 
     let tree = project.getCategoryTree();
@@ -292,6 +309,10 @@ describe('árvore de categorias (etapa 6)', () => {
       (child) => child.kind === 'subcategory',
     )!;
     const code = reception.children.find((child) => child.kind === 'code')!;
+    const continuity = organization.children.find(
+      (child) => child.kind === 'subcategory',
+    )!;
+    expect(continuity.name).toBe('Continuidade');
 
     tree = project.moveCategoryNode({
       nodeType: 'code',
@@ -374,6 +395,15 @@ describe('árvore de categorias (etapa 6)', () => {
         nodeType: 'category',
         nodeId: reception.id,
         targetCategoryId: reception.id,
+      }),
+    ).toThrow(/Categoria principal/i);
+
+    // Uma Subcategoria também não pode ser movida para outra Subcategoria.
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'category',
+        nodeId: reception.id,
+        targetCategoryId: continuity.id,
       }),
     ).toThrow(/Categoria principal/i);
 

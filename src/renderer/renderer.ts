@@ -2104,12 +2104,9 @@ function renderCategoryTree(): void {
   uncategorized.hidden = !hasCodes;
   const uncategorizedCodes = element('uncategorized-codes');
   uncategorizedCodes.replaceChildren();
-  if (hasCodes && tree.uncategorizedCodes.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'hint';
-    empty.textContent = 'Nenhum Código sem categoria no momento.';
-    uncategorizedCodes.append(empty);
-  }
+  element('uncategorized-empty').hidden = !(
+    hasCodes && tree.uncategorizedCodes.length === 0
+  );
   if (tree.uncategorizedCodes.length > 0) {
     const list = document.createElement('ul');
     list.className = 'tree-list';
