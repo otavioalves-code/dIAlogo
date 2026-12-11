@@ -19,7 +19,6 @@ import {
   generateSuggestions,
   getLastGenerationSummary,
   getPendingGeneration,
-  listQuarantine,
 } from './ai-generation';
 import {
   acceptSuggestion,
@@ -27,8 +26,17 @@ import {
   getValidationQueue,
   rejectSuggestion,
 } from './validation';
+import {
+  adjustQuarantineItem,
+  discardQuarantineItem,
+  listAuditTrail,
+  listQuarantineEntries,
+} from './transversal';
 import type {
+  AdjustQuarantineRequest,
+  AdjustQuarantineResult,
   AiClient,
+  AuditLogEntryView,
   ContextUnitView,
   CreateProjectRequest,
   EditSuggestionRequest,
@@ -405,9 +413,29 @@ export class DialogoProject {
     return getLastGenerationSummary(this.db, this.projectId, materialId);
   }
 
-  listQuarantine(materialId: string): QuarantineEntryView[] {
-    this.assertMaterial(materialId);
-    return listQuarantine(this.db, this.projectId, materialId);
+  listQuarantine(
+    materialId?: string,
+    includeResolved = false,
+  ): QuarantineEntryView[] {
+    if (materialId) {
+      this.assertMaterial(materialId);
+    }
+    return listQuarantineEntries(this.db, this.projectId, {
+      materialId,
+      includeResolved,
+    });
+  }
+
+  adjustQuarantine(request: AdjustQuarantineRequest): AdjustQuarantineResult {
+    return adjustQuarantineItem(this.db, this.projectId, request);
+  }
+
+  discardQuarantine(quarantineId: string): QuarantineEntryView {
+    return discardQuarantineItem(this.db, this.projectId, quarantineId);
+  }
+
+  listAuditTrail(): AuditLogEntryView[] {
+    return listAuditTrail(this.db, this.projectId);
   }
 
   getValidationQueue(materialId: string): ValidationQueueView {

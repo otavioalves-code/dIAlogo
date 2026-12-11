@@ -31,8 +31,13 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.getPendingGeneration, materialId),
   generateSuggestions: (request) =>
     invoke(IPC_CHANNELS.generateSuggestions, request),
-  listQuarantine: (materialId) =>
-    invoke(IPC_CHANNELS.listQuarantine, materialId),
+  listQuarantine: (materialId, includeResolved) =>
+    invoke(IPC_CHANNELS.listQuarantine, materialId, includeResolved),
+  adjustQuarantine: (request) =>
+    invoke(IPC_CHANNELS.adjustQuarantine, request),
+  discardQuarantine: (quarantineId) =>
+    invoke(IPC_CHANNELS.discardQuarantine, quarantineId),
+  listAuditTrail: () => invoke(IPC_CHANNELS.listAuditTrail),
   getValidationQueue: (materialId) =>
     invoke(IPC_CHANNELS.getValidationQueue, materialId),
   acceptSuggestion: (suggestionId) =>

@@ -17,6 +17,7 @@ import {
   saveAiSettings as persistAiSettings,
 } from './ai-settings';
 import type {
+  AdjustQuarantineRequest,
   AiProviderKind,
   AiSettingsView,
   CreateProjectRequest,
@@ -198,8 +199,24 @@ export function registerIpcHandlers(): void {
     },
   );
 
-  handle(IPC_CHANNELS.listQuarantine, (materialId: string) =>
-    requireProject().listQuarantine(materialId),
+  handle(
+    IPC_CHANNELS.listQuarantine,
+    (materialId?: string, includeResolved?: boolean) =>
+      requireProject().listQuarantine(materialId, Boolean(includeResolved)),
+  );
+
+  handle(
+    IPC_CHANNELS.adjustQuarantine,
+    (request: AdjustQuarantineRequest) =>
+      requireProject().adjustQuarantine(request),
+  );
+
+  handle(IPC_CHANNELS.discardQuarantine, (quarantineId: string) =>
+    requireProject().discardQuarantine(quarantineId),
+  );
+
+  handle(IPC_CHANNELS.listAuditTrail, () =>
+    requireProject().listAuditTrail(),
   );
 
   handle(IPC_CHANNELS.getValidationQueue, (materialId: string) =>

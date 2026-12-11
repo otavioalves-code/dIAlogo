@@ -25,6 +25,7 @@ import {
   type ExtractionPrompt,
 } from './ai-prompt';
 import { defaultBaseUrl, isAiProvider } from './ai-providers';
+import { listQuarantineEntries } from './transversal';
 import type {
   AiCandidateUnit,
   AiClient,
@@ -624,70 +625,13 @@ export function getLastGenerationSummary(
   return row?.id ? readSummary(db, projectId, row.id) : null;
 }
 
-function proposedTextFromPayload(payload: unknown): string {
-  if (typeof payload !== 'object' || payload === null) {
-    return truncate(String(payload), 400);
-  }
-  const record = payload as Record<string, unknown>;
-  const candidate = record.candidate;
-  if (typeof candidate === 'object' && candidate !== null) {
-    const quote = (candidate as Record<string, unknown>).verbatim_quote;
-    if (typeof quote === 'string' && quote.trim()) {
-      return quote;
-    }
-    return truncate(safeJson(candidate, 400), 400);
-  }
-  const raw = record.raw_response;
-  if (typeof raw === 'string' && raw.trim()) {
-    return truncate(raw, 400);
-  }
-  return truncate(safeJson(payload, 400), 400);
-}
-
 export function listQuarantine(
   db: DatabaseSync,
   projectId: string,
-  materialId: string,
+  materialId?: string,
+  includeResolved = false,
 ): QuarantineEntryView[] {
-  const rows = db
-    .prepare(
-      `SELECT q.id, q.context_unit_id, q.proposed_payload_json,
-              q.retention_reason, q.generated_at, cu.sequence_num,
-              cu.excerpt_text
-       FROM quarantined_suggestions q
-       JOIN context_units cu ON cu.id = q.context_unit_id
-       WHERE q.project_id = ? AND cu.research_material_id = ?
-         AND q.outcome = 'pendente'
-       ORDER BY q.generated_at DESC, q.id DESC`,
-    )
-    .all(projectId, materialId) as unknown as Array<{
-    id: string;
-    context_unit_id: string;
-    proposed_payload_json: string;
-    retention_reason: string;
-    generated_at: string;
-    sequence_num: number;
-    excerpt_text: string;
-  }>;
-
-  return rows.map((row) => {
-    let payload: unknown;
-    try {
-      payload = JSON.parse(row.proposed_payload_json) as unknown;
-    } catch {
-      payload = { raw_response: row.proposed_payload_json };
-    }
-    return {
-      id: String(row.id),
-      contextUnitId: String(row.context_unit_id),
-      displayId: displayContextUnitId(Number(row.sequence_num)),
-      proposedText: proposedTextFromPayload(payload),
-      originalText: String(row.excerpt_text),
-      reason: String(row.retention_reason),
-      reasonLabel: quarantineReasonLabel(String(row.retention_reason)),
-      generatedAt: String(row.generated_at),
-    };
-  });
+  return listQuarantineEntries(db, projectId, { materialId, includeResolved });
 }
 
 function chunkUnits(
