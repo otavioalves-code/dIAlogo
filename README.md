@@ -2,9 +2,9 @@
 
 Aplicativo desktop local de apoio à Análise de Conteúdo segundo Laurence Bardin,
 com protagonismo do pesquisador. O MVP será construído em fatias; esta entrega
-cobre as **etapas 1 a 5a** do fluxo: criar/reabrir projeto, importar Material de
+cobre as **etapas 1 a 5b** do fluxo: criar/reabrir projeto, importar Material de
 Pesquisa, revisar a divisão inicial em Unidades de Contexto, gerar sugestões com
-IA e conferir o resumo antes da validação.
+IA, conferir o resumo e validar cada sugestão na fila guiada em painel dividido.
 
 > **Privacidade:** use somente dados fictícios, sintéticos ou anonimizados.
 > O dIAlogo não anonimiza textos automaticamente e não envia dados para
@@ -61,9 +61,27 @@ npm start
 8. Ao final, o **Resumo da geração (etapa 5a)** mostra quantos contextos foram
    analisados, quantas sugestões de código aguardam revisão e quantos trechos
    estão em atenção. As ações **Começar validação**, **Ver os contextos antes** e
-   **Revisar trecho em atenção** levam ao próximo passo; a fila completa de
-   validação em painel dividido será construída na issue #11 e a Bandeja de
-   Atenção completa na issue #13.
+   **Revisar trecho em atenção** levam ao próximo passo.
+9. **Começar validação** abre a **fila guiada (etapa 5b)** em painel dividido. À
+   esquerda fica o texto do material, com uma Unidade de Contexto em foco, as
+   anteriores visíveis e as seguintes atenuadas; à direita ficam os cartões da
+   unidade em foco. O topo mostra `Unidade de Contexto X de Y`, o placar de
+   decisões e os botões **Anterior** e **Concluir e ir para o próximo contexto**.
+   Nada avança sozinho.
+10. Cada grifo usa a cor fixa da Categoria, e a legenda fica sempre visível.
+    Traço tracejado = sugestão pendente; traço contínuo = validada; sem grifo =
+    rejeitada. Clique em um grifo para reabrir o cartão correspondente. Se houver
+    mais de 8 Categorias, a tela avisa que algumas cores se repetem e que o nome
+    na legenda e a descrição acessível também identificam o grifo.
+11. Nos cartões, use **Aceitar**, **Editar** ou **Rejeitar**. **Aceitar** grava a
+    Unidade de Registro como validada, cria ou reutiliza Código, Categoria e
+    Subcategoria (máximo 2 níveis) e registra a decisão. **Editar** permite
+    renomear o Código, trocar ou criar a Categoria/Subcategoria e redefinir o
+    trecho arrastando as pontas do grifo ou selecionando outro trecho com o
+    mouse; recortes que ultrapassam a Unidade de Contexto são bloqueados com uma
+    explicação em linguagem simples. **Rejeitar** remove o grifo e não cria
+    vínculo com Código. Toda decisão fica na trilha de auditoria do
+    `.dialogo.sqlite`.
 
 Os quatro provedores usam **Structured Outputs** com o mesmo contrato JSON
 Schema Draft 2020-12 portátil. O texto do material é escapado dentro de tags XML
@@ -154,25 +172,34 @@ tests/
   `decision_status = 'pendente'`. Nada é aceito automaticamente. Ao gerar de
   novo, é possível substituir apenas os itens pendentes, preservando os já
   validados.
+- A fila guiada (etapa 5b) fica em `src/core/validation.ts` e devolve uma visão
+  completa da validação ao renderer. Ela monta a fila apenas com Unidades de
+  Contexto que têm sugestão, mantém uma cor estável por Categoria raiz e limita a
+  paleta a 8 cores com aviso e legenda. Aceitar grava `review_status =
+  'validada'` e `unit_codes` com origem `ia_aceita`; editar grava `ia_editada` e o
+  estado antes/depois; rejeitar remove vínculos e marca `rejeitada`. Os *triggers*
+  do SQLite bloqueiam recortes fora da Unidade de Contexto e vínculo com Código
+  em Unidade não validada.
 - As preferências de IA ficam no diretório de dados do aplicativo. A chave é
   criptografada com `safeStorage`; quando o sistema não oferece armazenamento
   seguro, ela pode ser usada apenas naquela geração, sem ser guardada.
 
 ## Escopo atual
 
-Incluído: etapas 1 a 5a (projeto, importação, recortes manuais, geração de
-sugestões com IA, quarentena e resumo da geração).
+Incluído: etapas 1 a 5b (projeto, importação, recortes manuais, geração de
+sugestões com IA, quarentena, resumo da geração e fila guiada de validação com
+persistência e trilha de auditoria).
 
-Fora desta entrega: fila de validação em painel dividido (issue #11), árvore de
-categorias, Bandeja de Atenção completa (issue #13), trilha de auditoria, trava de
-privacidade e exportação (issues seguintes do MVP). Por isso, por enquanto
-**Começar validação** apenas informa que a fila será construída na issue #11, e
-**Revisar trecho em atenção** mostra uma lista compacta e somente leitura.
+Fora desta entrega: árvore de categorias para edição fora da fila, Bandeja de
+Atenção completa (issue #13), trava de privacidade e exportação (issues seguintes
+do MVP). Por enquanto, **Revisar trecho em atenção** mostra uma lista compacta e
+somente leitura.
 
 ## Aceite manual
 
 Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar
 um projeto sintético, importar `.txt` e `.docx`, ajustar recortes, gerar
 sugestões com o simulador (ou um provedor real, se houver chave), conferir o
-resumo 5a e a lista de trechos em atenção, e reabrir o arquivo
-`.dialogo.sqlite` para conferir a persistência.
+resumo 5a e a lista de trechos em atenção, percorrer a fila guiada aceitando,
+editando e rejeitando sugestões, reabrir um cartão pelo grifo e reabrir o arquivo
+`.dialogo.sqlite` para conferir decisões, vínculos e auditoria.

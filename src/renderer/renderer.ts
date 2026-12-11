@@ -4,6 +4,7 @@ import type {
   AiSettingsView,
   ContextUnitView,
   DialogoBridge,
+  EditSuggestionRequest,
   GenerateSuggestionsRequest,
   GenerationProgress,
   GenerationSummary,
@@ -11,9 +12,15 @@ import type {
   QuarantineEntryView,
   Result,
   SaveAiSettingsRequest,
+  ValidationContextUnitView,
+  ValidationQueueView,
+  ValidationSuggestionView,
   WorkspaceState,
 } from '../core/types';
-import { countCodePoints } from '../core/text-offsets';
+import {
+  codePointOffsetToUtf16,
+  countCodePoints,
+} from '../core/text-offsets';
 import {
   AI_PROVIDER_DEFAULTS,
   AI_PROVIDER_KINDS,
@@ -35,6 +42,23 @@ let generationMaterialId: string | null = null;
 let generationRunning = false;
 let hasStoredKey = false;
 let simulatorMode = false;
+
+interface ValidationEditDraft {
+  suggestionId: string;
+  contextUnitId: string;
+  startOffset: number;
+  endOffset: number;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+}
+
+let validationQueue: ValidationQueueView | null = null;
+let validationFocusUnitId: string | null = null;
+let validationSelectedSuggestionId: string | null = null;
+let validationEditDraft: ValidationEditDraft | null = null;
+let validationLastFocusUnitId: string | null = null;
+let validationBusy = false;
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -128,6 +152,7 @@ function applyWorkspace(state: WorkspaceState): void {
   element('ai-progress-wrap').hidden = true;
   element('replace-pending-wrap').hidden = true;
   element<HTMLInputElement>('replace-pending').checked = false;
+  resetValidation();
   lastMaterials = state.materials;
   populateGenerationMaterials(state.materials, state.materials[0]?.id ?? null);
   void refreshAiSettings();
@@ -582,6 +607,7 @@ function formatTimestamp(value: string): string {
 }
 
 function showGenerationSummary(summary: GenerationSummary): void {
+  resetValidation();
   generationMaterialId = summary.materialId;
   element('summary-material').textContent =
     `${summary.materialExternalCode} — ${summary.materialTitle}`;
@@ -677,12 +703,964 @@ async function handleReviewAttention(): Promise<void> {
   }
 }
 
-function handleStartValidation(): void {
-  setMessage(
-    element('summary-message'),
-    'A fila de validação em painel dividido será construída na issue #11. Por enquanto, as sugestões permanecem guardadas como pendentes no projeto e nada foi aceito nem descartado.',
+function resetValidation(): void {
+  validationQueue = null;
+  validationFocusUnitId = null;
+  validationSelectedSuggestionId = null;
+  validationEditDraft = null;
+  validationLastFocusUnitId = null;
+  validationBusy = false;
+  element('validation-panel').hidden = true;
+  element('validation-units').replaceChildren();
+  element('validation-cards').replaceChildren();
+  element('validation-legend').replaceChildren();
+  element('validation-palette-warning').hidden = true;
+  element('validation-palette-warning').textContent = '';
+  setMessage(element('validation-message'), '', null);
+  element('validation-step').textContent = 'Unidade de Contexto 0 de 0';
+  element('validation-focus-summary').textContent = '';
+}
+
+function setValidationMessage(
+  text: string,
+  kind: 'info' | 'error' | 'success' | null,
+): void {
+  setMessage(element('validation-message'), text, kind);
+}
+
+function validationFocusIndex(): number {
+  const queue = validationQueue;
+  if (!queue || queue.units.length === 0) {
+    return 0;
+  }
+  const index = queue.units.findIndex(
+    (unit) => unit.id === validationFocusUnitId,
+  );
+  return index >= 0 ? index : 0;
+}
+
+function currentValidationUnit(): ValidationContextUnitView | null {
+  const queue = validationQueue;
+  if (!queue || queue.units.length === 0) {
+    return null;
+  }
+  return queue.units[validationFocusIndex()] ?? null;
+}
+
+function categoryPath(suggestion: ValidationSuggestionView): string {
+  if (!suggestion.categoryName) {
+    return 'Sem Categoria';
+  }
+  return suggestion.subcategoryName
+    ? `${suggestion.categoryName} > ${suggestion.subcategoryName}`
+    : suggestion.categoryName;
+}
+
+function highlightDescription(suggestion: ValidationSuggestionView): string {
+  return (
+    `Grifo do Código ${suggestion.codeName}; Categoria ${categoryPath(suggestion)}; ` +
+    `status ${suggestion.reviewStatusLabel.toLowerCase()}; cor ${suggestion.colorLabel}. ` +
+    'Clique para abrir o cartão correspondente.'
+  );
+}
+
+function applyValidationQueue(
+  queue: ValidationQueueView,
+  preserveFocus: boolean,
+): void {
+  const previousFocus = validationFocusUnitId;
+  const previousSelection = validationSelectedSuggestionId;
+  validationQueue = queue;
+
+  const focusStillExists =
+    preserveFocus && queue.units.some((unit) => unit.id === previousFocus);
+  if (!focusStillExists) {
+    const first = queue.units[0] ?? null;
+    validationFocusUnitId = first?.id ?? null;
+    validationSelectedSuggestionId =
+      first?.suggestions.find(
+        (suggestion) => suggestion.reviewStatus === 'pendente_ia',
+      )?.suggestionId ?? null;
+    validationEditDraft = null;
+  } else if (
+    previousSelection &&
+    !queue.units.some((unit) =>
+      unit.suggestions.some(
+        (suggestion) => suggestion.suggestionId === previousSelection,
+      ),
+    )
+  ) {
+    validationSelectedSuggestionId = null;
+  }
+
+  if (validationEditDraft) {
+    const draft = validationEditDraft;
+    const unit = queue.units.find((item) => item.id === draft.contextUnitId);
+    if (
+      !unit ||
+      !unit.suggestions.some(
+        (suggestion) => suggestion.suggestionId === draft.suggestionId,
+      )
+    ) {
+      validationEditDraft = null;
+    }
+  }
+
+  renderValidation();
+}
+
+function renderValidation(): void {
+  const queue = validationQueue;
+  if (!queue) {
+    element('validation-panel').hidden = true;
+    return;
+  }
+  element('validation-panel').hidden = false;
+  element('validation-material').textContent =
+    `${queue.materialExternalCode} — ${queue.materialTitle}`;
+  element('validation-score-accepted').textContent = String(
+    queue.counts.accepted,
+  );
+  element('validation-score-edited').textContent = String(queue.counts.edited);
+  element('validation-score-rejected').textContent = String(
+    queue.counts.rejected,
+  );
+
+  const index = validationFocusIndex();
+  const unit = queue.units[index] ?? null;
+  element('validation-step').textContent = unit
+    ? `Unidade de Contexto ${index + 1} de ${queue.units.length}`
+    : 'Unidade de Contexto 0 de 0';
+  element('validation-focus-summary').textContent = unit
+    ? ` · ${unit.displayId} · ${unit.reviewedCount} de ${unit.totalCount} sugestão(ões) revisada(s)`
+    : '';
+  element<HTMLButtonElement>('validation-previous').disabled = index <= 0;
+  element<HTMLButtonElement>('validation-next').disabled =
+    queue.units.length === 0;
+
+  renderValidationLegend(queue);
+  renderValidationUnits(queue);
+  renderValidationCards(unit);
+
+  if (unit && validationLastFocusUnitId !== unit.id) {
+    validationLastFocusUnitId = unit.id;
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        )
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+}
+
+function renderValidationLegend(queue: ValidationQueueView): void {
+  const container = element('validation-legend');
+  container.replaceChildren();
+
+  if (queue.legend.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'hint';
+    empty.textContent = 'Nenhuma Categoria aparece nesta fila.';
+    container.append(empty);
+  } else {
+    for (const entry of queue.legend) {
+      const item = document.createElement('span');
+      item.className = 'validation-legend-item';
+      item.setAttribute('data-testid', 'validation-legend-item');
+      item.dataset.category = entry.categoryName;
+      item.dataset.color = entry.colorHex;
+
+      const swatch = document.createElement('span');
+      swatch.className = 'validation-swatch';
+      swatch.style.background = entry.colorHex;
+      swatch.setAttribute('aria-hidden', 'true');
+
+      const label = document.createElement('span');
+      label.textContent = `${entry.categoryName || 'Sem categoria'} (${entry.colorLabel}) · ${entry.suggestionCount}`;
+
+      item.append(swatch, label);
+      container.append(item);
+    }
+  }
+
+  const warning = element('validation-palette-warning');
+  warning.hidden = !queue.paletteOverflow;
+  warning.textContent = queue.paletteOverflow
+    ? 'Este material usa mais de 8 Categorias. A paleta fixa tem 8 cores, então algumas Categorias compartilham a mesma cor. Use o nome na legenda e a descrição acessível de cada grifo para não depender apenas da cor.'
+    : '';
+}
+
+function renderValidationUnits(queue: ValidationQueueView): void {
+  const container = element('validation-units');
+  container.replaceChildren();
+  const focusIndex = validationFocusIndex();
+
+  queue.units.forEach((unit, index) => {
+    const article = document.createElement('article');
+    article.className = 'validation-unit';
+    article.setAttribute('data-testid', 'validation-context');
+    article.dataset.unitId = unit.id;
+    article.dataset.startOffset = String(unit.startOffset);
+    article.dataset.endOffset = String(unit.endOffset);
+    article.dataset.focus = index === focusIndex ? 'true' : 'false';
+    article.dataset.position =
+      index < focusIndex ? 'previous' : index > focusIndex ? 'next' : 'focus';
+    if (index < focusIndex) {
+      article.classList.add('is-previous');
+    } else if (index > focusIndex) {
+      article.classList.add('is-next');
+    } else {
+      article.classList.add('is-focus');
+      article.setAttribute('aria-current', 'true');
+    }
+
+    const head = document.createElement('div');
+    head.className = 'validation-unit-head';
+    const id = document.createElement('span');
+    id.className = 'unit-id';
+    id.textContent = unit.displayId;
+    const note = document.createElement('span');
+    note.className = 'unit-note';
+    note.textContent = unit.speakerTurnNote || 'sem marcador de turno';
+    const progress = document.createElement('span');
+    progress.className = 'unit-note';
+    progress.textContent = `${unit.reviewedCount} de ${unit.totalCount} revisada(s)`;
+    head.append(id, note, progress);
+    article.append(head);
+
+    appendValidationText(article, unit, index === focusIndex);
+    container.append(article);
+  });
+}
+
+function appendValidationText(
+  container: HTMLElement,
+  unit: ValidationContextUnitView,
+  isFocus: boolean,
+): void {
+  const span = document.createElement('span');
+  span.className = 'validation-unit-text';
+  span.setAttribute('data-unit-text', '');
+  span.dataset.start = String(unit.startOffset);
+  span.dataset.unitId = unit.id;
+
+  const text = unit.excerptText;
+  const textLength = countCodePoints(text);
+  const ranges = unit.suggestions
+    .filter((suggestion) => suggestion.reviewStatus !== 'rejeitada')
+    .map((suggestion) => {
+      const startRel = Math.max(0, suggestion.startOffset - unit.startOffset);
+      const endRel = Math.min(textLength, suggestion.endOffset - unit.startOffset);
+      return {
+        suggestion,
+        startRel,
+        endRel,
+        startUtf16: codePointOffsetToUtf16(text, startRel),
+        endUtf16: codePointOffsetToUtf16(text, endRel),
+      };
+    })
+    .filter((range) => range.endRel > range.startRel);
+
+  const draft =
+    isFocus && validationEditDraft?.contextUnitId === unit.id
+      ? validationEditDraft
+      : null;
+  let draftStartUtf16: number | null = null;
+  let draftEndUtf16: number | null = null;
+  if (draft) {
+    const startRel = Math.max(0, draft.startOffset - unit.startOffset);
+    const endRel = Math.min(textLength, draft.endOffset - unit.startOffset);
+    draftStartUtf16 = codePointOffsetToUtf16(text, startRel);
+    draftEndUtf16 = codePointOffsetToUtf16(text, endRel);
+  }
+
+  const boundaries = new Set<number>([0, text.length]);
+  for (const range of ranges) {
+    boundaries.add(range.startUtf16);
+    boundaries.add(range.endUtf16);
+  }
+  if (draftStartUtf16 !== null) {
+    boundaries.add(draftStartUtf16);
+  }
+  if (draftEndUtf16 !== null) {
+    boundaries.add(draftEndUtf16);
+  }
+  const sorted = Array.from(boundaries).sort((left, right) => left - right);
+
+  for (let index = 0; index < sorted.length - 1; index += 1) {
+    const start = sorted[index]!;
+    const end = sorted[index + 1]!;
+    if (end <= start) {
+      continue;
+    }
+
+    if (draftStartUtf16 !== null && start === draftStartUtf16) {
+      span.append(createValidationHandle(unit, 'start'));
+    }
+
+    const active = ranges
+      .filter((range) => range.startUtf16 <= start && range.endUtf16 >= end)
+      .sort((left, right) => {
+        const priority = (suggestion: ValidationSuggestionView): number =>
+          suggestion.reviewStatus === 'pendente_ia' ? 0 : 1;
+        return priority(left.suggestion) - priority(right.suggestion);
+      });
+    const content = text.slice(start, end);
+
+    if (active.length === 0) {
+      span.append(document.createTextNode(content));
+    } else {
+      const primary = active[0]!.suggestion;
+      const highlight = document.createElement('span');
+      highlight.className =
+        primary.reviewStatus === 'validada'
+          ? 'validation-highlight is-validated'
+          : 'validation-highlight is-pending';
+      if (
+        draftStartUtf16 !== null &&
+        draftEndUtf16 !== null &&
+        start >= draftStartUtf16 &&
+        end <= draftEndUtf16
+      ) {
+        highlight.classList.add('is-draft');
+      }
+      highlight.style.setProperty('--highlight-color', primary.colorHex);
+      highlight.setAttribute('data-testid', 'validation-highlight');
+      highlight.dataset.suggestionId = primary.suggestionId;
+      highlight.dataset.status = primary.reviewStatus;
+      highlight.dataset.colorHex = primary.colorHex;
+      highlight.setAttribute('role', 'button');
+      highlight.tabIndex = 0;
+      const description = highlightDescription(primary);
+      highlight.setAttribute('aria-label', description);
+      highlight.title = description;
+      highlight.textContent = content;
+      highlight.addEventListener('click', () => {
+        openValidationSuggestion(primary.suggestionId);
+      });
+      highlight.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openValidationSuggestion(primary.suggestionId);
+        }
+      });
+      span.append(highlight);
+    }
+
+    if (draftEndUtf16 !== null && end === draftEndUtf16) {
+      span.append(createValidationHandle(unit, 'end'));
+    }
+  }
+
+  container.append(span);
+}
+
+function createValidationHandle(
+  unit: ValidationContextUnitView,
+  edge: 'start' | 'end',
+): HTMLElement {
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = `validation-handle validation-handle-${edge}`;
+  handle.setAttribute('data-testid', `validation-handle-${edge}`);
+  handle.setAttribute(
+    'aria-label',
+    edge === 'start'
+      ? 'Arraste para ajustar o início do recorte'
+      : 'Arraste para ajustar o fim do recorte',
+  );
+  handle.title =
+    edge === 'start'
+      ? 'Arraste para ajustar o início do recorte'
+      : 'Arraste para ajustar o fim do recorte';
+  // O glifo é desenhado por CSS para não virar nó de texto: assim ele não
+  // desloca os offsets de código do ponto calculado pela seleção do mouse.
+  handle.addEventListener('pointerdown', (event: PointerEvent) => {
+    startValidationHandleDrag(event, unit, edge);
+  });
+  return handle;
+}
+
+function startValidationHandleDrag(
+  event: PointerEvent,
+  unit: ValidationContextUnitView,
+  edge: 'start' | 'end',
+): void {
+  if (event.button !== 0 || !validationEditDraft) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  document.body.classList.add('dragging-validation-handle');
+
+  const onMove = (moveEvent: PointerEvent): void => {
+    const draft = validationEditDraft;
+    if (!draft) {
+      return;
+    }
+    const offset = caretOffsetAt(moveEvent.clientX, moveEvent.clientY);
+    if (offset === null) {
+      return;
+    }
+    if (edge === 'start') {
+      draft.startOffset = Math.max(
+        unit.startOffset,
+        Math.min(offset, draft.endOffset - 1),
+      );
+    } else {
+      draft.endOffset = Math.max(
+        draft.startOffset + 1,
+        Math.min(offset, unit.endOffset),
+      );
+    }
+    renderValidation();
+  };
+  const onUp = (): void => {
+    window.removeEventListener('pointermove', onMove);
+    document.body.classList.remove('dragging-validation-handle');
+    setValidationMessage(
+      'Recorte ajustado. Confira o trecho no cartão e clique em “Salvar edição”.',
+      'info',
+    );
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp, { once: true });
+}
+
+function renderValidationCards(unit: ValidationContextUnitView | null): void {
+  const container = element('validation-cards');
+  container.replaceChildren();
+
+  if (!unit) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'Nenhuma Unidade de Contexto em foco.';
+    container.append(empty);
+    return;
+  }
+
+  if (unit.suggestions.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent =
+      'Nenhuma sugestão de código da IA nesta Unidade de Contexto.';
+    container.append(empty);
+    return;
+  }
+
+  for (const suggestion of unit.suggestions) {
+    if (
+      validationEditDraft &&
+      validationEditDraft.contextUnitId === unit.id &&
+      validationEditDraft.suggestionId === suggestion.suggestionId
+    ) {
+      container.append(createValidationEditCard(suggestion));
+    } else {
+      container.append(createValidationCard(suggestion));
+    }
+  }
+}
+
+function validationButton(
+  label: string,
+  testId: string,
+  className: string,
+  handler: () => void,
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.setAttribute('data-testid', testId);
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function createValidationCard(
+  suggestion: ValidationSuggestionView,
+): HTMLElement {
+  const card = document.createElement('article');
+  card.className = `validation-card status-${suggestion.reviewStatus}`;
+  card.setAttribute('data-testid', 'validation-card');
+  card.dataset.suggestionId = suggestion.suggestionId;
+  card.dataset.status = suggestion.reviewStatus;
+  card.dataset.codeName = suggestion.codeName;
+  if (validationSelectedSuggestionId === suggestion.suggestionId) {
+    card.classList.add('is-selected');
+  }
+
+  const head = document.createElement('div');
+  head.className = 'validation-card-head';
+  const code = document.createElement('strong');
+  code.className = 'validation-code';
+  code.textContent = suggestion.codeName;
+  code.setAttribute('data-testid', 'validation-card-code');
+  const status = document.createElement('span');
+  status.className = 'validation-status';
+  status.textContent = suggestion.reviewStatusLabel;
+  status.setAttribute('data-testid', 'validation-card-status');
+  head.append(code, status);
+
+  const path = document.createElement('p');
+  path.className = 'validation-path';
+  path.textContent = categoryPath(suggestion);
+  path.setAttribute('data-testid', 'validation-card-category');
+
+  const quote = document.createElement('blockquote');
+  quote.className = 'validation-quote';
+  quote.textContent = `“${suggestion.verbatimText}”`;
+  quote.setAttribute('data-testid', 'validation-quote');
+
+  const justification = document.createElement('p');
+  justification.className = 'validation-justification';
+  justification.textContent = suggestion.justificationText;
+  justification.setAttribute('data-testid', 'validation-justification');
+
+  const actions = document.createElement('div');
+  actions.className = 'row validation-card-actions';
+  const accept = validationButton(
+    'Aceitar',
+    'validation-accept',
+    '',
+    () => {
+      void acceptValidationSuggestion(suggestion.suggestionId);
+    },
+  );
+  accept.disabled = suggestion.decisionStatus === 'aceita';
+  const edit = validationButton(
+    'Editar',
+    'validation-edit',
+    'secondary',
+    () => {
+      startValidationEdit(suggestion);
+    },
+  );
+  const reject = validationButton(
+    'Rejeitar',
+    'validation-reject',
+    'secondary',
+    () => {
+      void rejectValidationSuggestion(suggestion.suggestionId);
+    },
+  );
+  reject.disabled = suggestion.decisionStatus === 'rejeitada';
+  actions.append(accept, edit, reject);
+
+  card.append(head, path, quote, justification, actions);
+  return card;
+}
+
+function createValidationEditCard(
+  suggestion: ValidationSuggestionView,
+): HTMLElement {
+  const draft = validationEditDraft;
+  if (!draft) {
+    return createValidationCard(suggestion);
+  }
+
+  const card = document.createElement('article');
+  card.className = 'validation-card is-editing';
+  card.setAttribute('data-testid', 'validation-card');
+  card.dataset.suggestionId = suggestion.suggestionId;
+  card.dataset.status = suggestion.reviewStatus;
+  card.dataset.codeName = draft.codeName;
+  if (validationSelectedSuggestionId === suggestion.suggestionId) {
+    card.classList.add('is-selected');
+  }
+
+  const title = document.createElement('h4');
+  title.textContent = 'Editar sugestão';
+  card.append(title);
+
+  const codeField = document.createElement('div');
+  codeField.className = 'field';
+  const codeLabel = document.createElement('label');
+  codeLabel.htmlFor = 'validation-edit-code';
+  codeLabel.textContent = 'Código';
+  const codeInput = document.createElement('input');
+  codeInput.id = 'validation-edit-code';
+  codeInput.setAttribute('data-testid', 'validation-edit-code');
+  codeInput.type = 'text';
+  codeInput.value = draft.codeName;
+  codeInput.addEventListener('input', () => {
+    draft.codeName = codeInput.value;
+  });
+  codeField.append(codeLabel, codeInput);
+
+  const categoryField = document.createElement('div');
+  categoryField.className = 'field';
+  const categoryLabel = document.createElement('label');
+  categoryLabel.htmlFor = 'validation-edit-category';
+  categoryLabel.textContent = 'Categoria (nível 1)';
+  const categoryInput = document.createElement('input');
+  categoryInput.id = 'validation-edit-category';
+  categoryInput.setAttribute('data-testid', 'validation-edit-category');
+  categoryInput.type = 'text';
+  categoryInput.value = draft.categoryName;
+  categoryInput.addEventListener('input', () => {
+    draft.categoryName = categoryInput.value;
+  });
+  categoryField.append(categoryLabel, categoryInput);
+
+  const subcategoryField = document.createElement('div');
+  subcategoryField.className = 'field';
+  const subcategoryLabel = document.createElement('label');
+  subcategoryLabel.htmlFor = 'validation-edit-subcategory';
+  subcategoryLabel.textContent = 'Subcategoria (nível 2, opcional)';
+  const subcategoryInput = document.createElement('input');
+  subcategoryInput.id = 'validation-edit-subcategory';
+  subcategoryInput.setAttribute('data-testid', 'validation-edit-subcategory');
+  subcategoryInput.type = 'text';
+  subcategoryInput.value = draft.subcategoryName;
+  subcategoryInput.addEventListener('input', () => {
+    draft.subcategoryName = subcategoryInput.value;
+  });
+  subcategoryField.append(subcategoryLabel, subcategoryInput);
+
+  const preview = document.createElement('p');
+  preview.className = 'validation-edit-preview';
+  preview.setAttribute('data-testid', 'validation-edit-preview');
+  preview.textContent = `Trecho em edição: “${validationDraftText(suggestion, draft)}”`;
+
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent =
+    'Arraste as pontas do grifo no texto à esquerda ou selecione um novo trecho com o mouse dentro desta Unidade de Contexto. A Categoria e a Subcategoria são criadas ou reaproveitadas ao salvar.';
+
+  const actions = document.createElement('div');
+  actions.className = 'row validation-card-actions';
+  const save = validationButton(
+    'Salvar edição',
+    'validation-save-edit',
+    '',
+    () => {
+      void saveValidationEdit();
+    },
+  );
+  const cancel = validationButton(
+    'Cancelar',
+    'validation-cancel-edit',
+    'secondary',
+    () => {
+      validationEditDraft = null;
+      setValidationMessage('', null);
+      renderValidation();
+    },
+  );
+  actions.append(save, cancel);
+
+  card.append(
+    codeField,
+    categoryField,
+    subcategoryField,
+    preview,
+    hint,
+    actions,
+  );
+  return card;
+}
+
+function validationDraftText(
+  suggestion: ValidationSuggestionView,
+  draft: ValidationEditDraft,
+): string {
+  const unit = validationQueue?.units.find(
+    (item) => item.id === draft.contextUnitId,
+  );
+  if (!unit) {
+    return suggestion.verbatimText;
+  }
+  const startRel = Math.max(0, draft.startOffset - unit.startOffset);
+  const endRel = Math.min(countCodePoints(unit.excerptText), draft.endOffset - unit.startOffset);
+  if (endRel <= startRel) {
+    return '';
+  }
+  return codePointSlice(unit.excerptText, startRel, endRel);
+}
+
+function codePointSlice(text: string, start: number, end: number): string {
+  const startUtf16 = codePointOffsetToUtf16(text, Math.max(0, start));
+  const endUtf16 = codePointOffsetToUtf16(text, Math.max(start, end));
+  return text.slice(startUtf16, endUtf16);
+}
+
+function startValidationEdit(suggestion: ValidationSuggestionView): void {
+  validationSelectedSuggestionId = suggestion.suggestionId;
+  validationEditDraft = {
+    suggestionId: suggestion.suggestionId,
+    contextUnitId: suggestion.contextUnitId,
+    startOffset: suggestion.startOffset,
+    endOffset: suggestion.endOffset,
+    codeName: suggestion.codeName,
+    categoryName: suggestion.categoryName,
+    subcategoryName: suggestion.subcategoryName,
+  };
+  renderValidation();
+  setValidationMessage(
+    'Edição aberta. Ajuste o recorte no texto ou selecione outro trecho com o mouse, altere os campos e clique em “Salvar edição”.',
     'info',
   );
+}
+
+async function acceptValidationSuggestion(suggestionId: string): Promise<void> {
+  if (validationBusy) {
+    return;
+  }
+  validationBusy = true;
+  try {
+    const queue = await unwrap(api.acceptSuggestion(suggestionId));
+    applyValidationQueue(queue, true);
+    validationSelectedSuggestionId = suggestionId;
+    renderValidation();
+    setValidationMessage(
+      'Sugestão aceita: o Código foi vinculado à Categoria e a Unidade de Registro ficou validada. A decisão foi registrada na trilha de auditoria.',
+      'success',
+    );
+    void refreshPendingGeneration();
+  } catch (error) {
+    showError(element('validation-message'), error);
+  } finally {
+    validationBusy = false;
+  }
+}
+
+async function rejectValidationSuggestion(suggestionId: string): Promise<void> {
+  if (validationBusy) {
+    return;
+  }
+  validationBusy = true;
+  try {
+    const queue = await unwrap(api.rejectSuggestion(suggestionId));
+    applyValidationQueue(queue, true);
+    setValidationMessage(
+      'Sugestão rejeitada: o grifo saiu do texto e nada foi vinculado a um Código. A decisão foi registrada na trilha de auditoria.',
+      'success',
+    );
+    void refreshPendingGeneration();
+  } catch (error) {
+    showError(element('validation-message'), error);
+  } finally {
+    validationBusy = false;
+  }
+}
+
+async function saveValidationEdit(): Promise<void> {
+  const draft = validationEditDraft;
+  if (!draft || validationBusy) {
+    return;
+  }
+  if (!draft.codeName.trim()) {
+    setValidationMessage('Informe o nome do Código antes de salvar.', 'error');
+    return;
+  }
+  if (!draft.categoryName.trim() && draft.subcategoryName.trim()) {
+    setValidationMessage(
+      'Informe a Categoria principal antes de criar uma Subcategoria (máximo de 2 níveis).',
+      'error',
+    );
+    return;
+  }
+
+  const request: EditSuggestionRequest = {
+    suggestionId: draft.suggestionId,
+    codeName: draft.codeName,
+    categoryName: draft.categoryName,
+    subcategoryName: draft.subcategoryName,
+    startOffset: draft.startOffset,
+    endOffset: draft.endOffset,
+  };
+
+  validationBusy = true;
+  try {
+    const queue = await unwrap(api.editSuggestion(request));
+    validationEditDraft = null;
+    applyValidationQueue(queue, true);
+    setValidationMessage(
+      'Edição salva: Código, Categoria e recorte atualizados. A decisão foi registrada na trilha de auditoria.',
+      'success',
+    );
+    void refreshPendingGeneration();
+  } catch (error) {
+    showError(element('validation-message'), error);
+  } finally {
+    validationBusy = false;
+  }
+}
+
+function openValidationSuggestion(suggestionId: string): void {
+  const queue = validationQueue;
+  if (!queue) {
+    return;
+  }
+  const unit = queue.units.find((item) =>
+    item.suggestions.some(
+      (suggestion) => suggestion.suggestionId === suggestionId,
+    ),
+  );
+  if (!unit) {
+    return;
+  }
+  if (
+    validationEditDraft &&
+    validationEditDraft.suggestionId !== suggestionId
+  ) {
+    validationEditDraft = null;
+  }
+  validationFocusUnitId = unit.id;
+  validationSelectedSuggestionId = suggestionId;
+  renderValidation();
+  requestAnimationFrame(() => {
+    const card = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="validation-card"]'),
+    ).find((element) => element.dataset.suggestionId === suggestionId);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function handleValidationSelection(): void {
+  const draft = validationEditDraft;
+  if (!draft) {
+    return;
+  }
+  const unit = currentValidationUnit();
+  if (!unit || unit.id !== draft.contextUnitId) {
+    return;
+  }
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    return;
+  }
+  const offsets = rangeOffsetsInUnit(selection.getRangeAt(0), unit);
+  if (!offsets || offsets.end <= offsets.start) {
+    return;
+  }
+  draft.startOffset = offsets.start;
+  draft.endOffset = offsets.end;
+  renderValidation();
+  setValidationMessage(
+    'Novo trecho selecionado. Confira a prévia e clique em “Salvar edição”.',
+    'info',
+  );
+}
+
+function rangeOffsetsInUnit(
+  range: Range,
+  unit: ValidationContextUnitView,
+): { start: number; end: number } | null {
+  const startSpan = unitTextSpanFor(range.startContainer);
+  const endSpan = unitTextSpanFor(range.endContainer);
+  if (!startSpan || !endSpan || startSpan !== endSpan) {
+    return null;
+  }
+  if (startSpan.dataset.unitId !== unit.id) {
+    return null;
+  }
+  const base = Number(startSpan.dataset.start);
+  if (!Number.isInteger(base)) {
+    return null;
+  }
+  try {
+    const startPrefix = document.createRange();
+    startPrefix.selectNodeContents(startSpan);
+    startPrefix.setEnd(range.startContainer, range.startOffset);
+    const endPrefix = document.createRange();
+    endPrefix.selectNodeContents(endSpan);
+    endPrefix.setEnd(range.endContainer, range.endOffset);
+    const start = base + countCodePoints(startPrefix.toString());
+    const end = base + countCodePoints(endPrefix.toString());
+    return { start, end };
+  } catch {
+    return null;
+  }
+}
+
+function unitTextSpanFor(node: Node): HTMLElement | null {
+  const element =
+    node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement;
+  return element?.closest<HTMLElement>('[data-unit-text]') ?? null;
+}
+
+function moveValidationFocus(delta: number): void {
+  const queue = validationQueue;
+  if (!queue || queue.units.length === 0) {
+    return;
+  }
+  const current = currentValidationUnit();
+  const pending =
+    current?.suggestions.filter(
+      (suggestion) => suggestion.reviewStatus === 'pendente_ia',
+    ).length ?? 0;
+  const index = validationFocusIndex() + delta;
+  if (index < 0) {
+    setValidationMessage(
+      'Esta já é a primeira Unidade de Contexto da fila.',
+      'info',
+    );
+    return;
+  }
+  if (index >= queue.units.length) {
+    setValidationMessage(
+      'Você chegou ao fim da fila. Revise as decisões ou use “Anterior” para voltar a uma Unidade de Contexto.',
+      'info',
+    );
+    return;
+  }
+  validationFocusUnitId = queue.units[index]!.id;
+  validationSelectedSuggestionId = null;
+  validationEditDraft = null;
+  renderValidation();
+  setValidationMessage(
+    pending > 0
+      ? `Atenção: ${pending} sugestão(ões) da Unidade anterior ainda estavam pendentes. Use “Anterior” para voltar quando quiser.`
+      : '',
+    pending > 0 ? 'info' : null,
+  );
+}
+
+async function openValidation(materialId: string): Promise<void> {
+  try {
+    const queue = await unwrap(api.getValidationQueue(materialId));
+    if (queue.units.length === 0) {
+      setMessage(
+        element('summary-message'),
+        'Nenhuma sugestão de código da IA para validar neste material. Se houver trechos em atenção, use “Revisar trecho em atenção”.',
+        'info',
+      );
+      return;
+    }
+    validationQueue = null;
+    validationFocusUnitId = null;
+    validationSelectedSuggestionId = null;
+    validationEditDraft = null;
+    validationLastFocusUnitId = null;
+    applyValidationQueue(queue, false);
+    setValidationMessage('', null);
+    setMessage(element('summary-message'), '', null);
+    element('validation-panel').hidden = false;
+    element('validation-panel').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  } catch (error) {
+    showError(element('summary-message'), error);
+  }
+}
+
+function handleStartValidation(): void {
+  const materialId = generationMaterialId;
+  if (!materialId) {
+    setMessage(
+      element('summary-message'),
+      'Escolha um Material de Pesquisa gerado antes de começar a validação.',
+      'error',
+    );
+    return;
+  }
+  void openValidation(materialId);
 }
 
 async function handleViewContexts(): Promise<void> {
@@ -1096,6 +2074,7 @@ function wireEvents(): void {
     generationMaterialId = select.value || null;
     element('generation-summary-panel').hidden = true;
     element('quarantine-box').hidden = true;
+    resetValidation();
     setMessage(element('ai-message'), '', null);
     void refreshPendingGeneration();
   });
@@ -1116,6 +2095,15 @@ function wireEvents(): void {
   element('start-validation').addEventListener('click', handleStartValidation);
   element('view-contexts').addEventListener('click', () => {
     void handleViewContexts();
+  });
+  element('validation-previous').addEventListener('click', () => {
+    moveValidationFocus(-1);
+  });
+  element('validation-next').addEventListener('click', () => {
+    moveValidationFocus(1);
+  });
+  element('validation-units').addEventListener('mouseup', () => {
+    handleValidationSelection();
   });
 
   document.addEventListener('selectionchange', updateSelectionState);

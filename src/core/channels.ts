@@ -22,4 +22,8 @@ export const IPC_CHANNELS = {
   generateSuggestions: 'dialogo:generate-suggestions',
   listQuarantine: 'dialogo:list-quarantine',
   generationProgress: 'dialogo:generation-progress',
+  getValidationQueue: 'dialogo:get-validation-queue',
+  acceptSuggestion: 'dialogo:accept-suggestion',
+  editSuggestion: 'dialogo:edit-suggestion',
+  rejectSuggestion: 'dialogo:reject-suggestion',
 } as const;

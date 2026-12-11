@@ -20,6 +20,7 @@ import type {
   AiProviderKind,
   AiSettingsView,
   CreateProjectRequest,
+  EditSuggestionRequest,
   GenerateSuggestionsRequest,
   GenerationProgress,
   ImportMaterialRequest,
@@ -199,6 +200,24 @@ export function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.listQuarantine, (materialId: string) =>
     requireProject().listQuarantine(materialId),
+  );
+
+  handle(IPC_CHANNELS.getValidationQueue, (materialId: string) =>
+    requireProject().getValidationQueue(materialId),
+  );
+
+  handle(IPC_CHANNELS.acceptSuggestion, (suggestionId: string) =>
+    requireProject().acceptSuggestion(suggestionId),
+  );
+
+  handle(
+    IPC_CHANNELS.editSuggestion,
+    (request: EditSuggestionRequest) =>
+      requireProject().editSuggestion(request),
+  );
+
+  handle(IPC_CHANNELS.rejectSuggestion, (suggestionId: string) =>
+    requireProject().rejectSuggestion(suggestionId),
   );
 }
 
