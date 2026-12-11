@@ -2,13 +2,17 @@
 
 Aplicativo desktop local de apoio à Análise de Conteúdo segundo Laurence Bardin,
 com protagonismo do pesquisador. O MVP será construído em fatias; esta entrega
-cobre as **etapas 1 a 3** do fluxo: criar/reabrir projeto, importar Material de
-Pesquisa e revisar a divisão inicial em Unidades de Contexto.
+cobre as **etapas 1 a 5a** do fluxo: criar/reabrir projeto, importar Material de
+Pesquisa, revisar a divisão inicial em Unidades de Contexto, gerar sugestões com
+IA e conferir o resumo antes da validação.
 
 > **Privacidade:** use somente dados fictícios, sintéticos ou anonimizados.
 > O dIAlogo não anonimiza textos automaticamente e não envia dados para
-> servidores próprios. Toda a análise fica no arquivo `.dialogo.sqlite` do
-> pesquisador.
+> servidores próprios. Na geração por IA, ao provedor escolhido são enviados o
+> **texto, o código e o título do material selecionado**, identificadores das
+> Unidades de Contexto e os Códigos e Categorias de referência já existentes ou
+> informados por você; o restante da análise fica no arquivo `.dialogo.sqlite`
+> do pesquisador. A chave de API nunca é gravada no projeto nem no Git.
 
 ## Requisitos
 
@@ -39,6 +43,43 @@ npm start
 4. Clique em **Editar recortes** para revisar as Unidades de Contexto: arraste
    a divisória entre dois blocos, use **Juntar com o anterior** ou clique no
    ponto desejado do texto e use **Separar aqui**.
+5. No painel **Gerar sugestões com IA (etapa 4)**, escolha o Material de
+   Pesquisa, o provedor (OpenAI, Google Gemini, Anthropic ou modelo local
+   compatível com OpenAI), o modelo e o tamanho do lote (1 a 5 Unidades de
+   Contexto por chamada). O livro de códigos é opcional: os Códigos e Categorias
+   já existentes no projeto entram no prompt, e listas digitadas na tela valem
+   apenas para aquela geração, sem criar registros oficiais.
+6. Informe a chave de API quando o provedor exigir. Se marcar **Guardar a chave
+   criptografada neste computador**, ela fica no armazenamento seguro do sistema
+   operacional (`safeStorage` do Electron), fora do projeto e do Git, e nunca
+   volta para a tela. Um modelo local não precisa de chave.
+7. Clique em **Gerar sugestões**. A IA devolve apenas citações, Códigos,
+   Categorias e justificativas; o aplicativo confere localmente cada citação no
+   texto original e calcula as posições. Trechos que não aparecem literalmente
+   (paráfrases, ambiguidades ou respostas fora do contrato) vão para a lista de
+   **trechos em atenção**, em vez de serem gravados como sugestão.
+8. Ao final, o **Resumo da geração (etapa 5a)** mostra quantos contextos foram
+   analisados, quantas sugestões de código aguardam revisão e quantos trechos
+   estão em atenção. As ações **Começar validação**, **Ver os contextos antes** e
+   **Revisar trecho em atenção** levam ao próximo passo; a fila completa de
+   validação em painel dividido será construída na issue #11 e a Bandeja de
+   Atenção completa na issue #13.
+
+Os quatro provedores usam **Structured Outputs** com o mesmo contrato JSON
+Schema Draft 2020-12 portátil. O texto do material é escapado dentro de tags XML
+com sufixo aleatório por chamada, e o prompt trata todo o conteúdo como dado de
+pesquisa, nunca como instrução.
+
+Para testar a interface sem rede nem chave, inicie com o simulador determinístico:
+
+```powershell
+$env:DIALOGO_AI_SIMULATOR = "1"
+npm start
+Remove-Item Env:DIALOGO_AI_SIMULATOR
+```
+
+O simulador produz respostas previsíveis para o material sintético
+`E01_SINTETICO` (2 sugestões e 1 trecho em atenção) e é o mesmo usado nos testes.
 
 ## Scripts
 
@@ -53,7 +94,10 @@ npm start
 | `npm run test:e2e`    | Compila e executa os testes ponta a ponta na janela Electron.    |
 
 Os testes usam somente dados sintéticos (por exemplo, `E01_SINTETICO`) e não
-exigem credenciais de IA.
+exigem credenciais de IA: a geração é exercitada com o simulador determinístico
+e com clientes roteirizados, sem chamadas de rede. O cenário de geração da suíte
+ponta a ponta roda o Electron com `DIALOGO_AI_SIMULATOR=1` em um diretório de
+dados isolado.
 
 > Observação de ambiente: se a variável `ELECTRON_RUN_AS_NODE` estiver definida
 > no terminal, o Electron inicia como Node puro e a janela não abre. Remova-a
@@ -65,7 +109,8 @@ exigem credenciais de IA.
 ```text
 src/
   core/       regras de negócio, SQLite, normalização, .docx e segmentação
-  main/       processo principal do Electron e canais IPC
+              pipeline de IA (prompt, schema, alinhador, geração e simulador)
+  main/       processo principal do Electron, canais IPC e chave segura
   preload/    ponte segura exposta ao renderer via contextBridge
   renderer/   interface HTML/CSS/TypeScript sem acesso direto ao Node
 tests/
@@ -97,17 +142,37 @@ tests/
   Unicode**, a mesma unidade de `length()` e `substr()` do SQLite. Assim,
   `substr(content_text, start_offset + 1, end_offset - start_offset)` devolve
   exatamente o `excerpt_text` gravado, inclusive com emojis.
+- A geração por IA trabalha em lotes de 1 a 5 Unidades de Contexto e segue três
+  camadas: prompt Bardin com dados isolados, contrato JSON Schema validado e
+  alinhador determinístico. O alinhador aceita `EXACT_MATCH`,
+  `EXACT_MATCH_DISAMBIGUATED` e `NORMALIZED_RECONSTRUCTED` (somente diferenças
+  tipográficas, com similaridade Sørensen-Dice de pelo menos 0,92); o restante
+  vai para quarentena. Uma resposta problemática recebe no máximo uma tentativa
+  de reparo antes de ser retida.
+- Sugestões alinhadas viram `registration_units` com `created_by = 'ia'` e
+  `review_status = 'pendente_ia'`, ligadas a `ai_suggestions` com
+  `decision_status = 'pendente'`. Nada é aceito automaticamente. Ao gerar de
+  novo, é possível substituir apenas os itens pendentes, preservando os já
+  validados.
+- As preferências de IA ficam no diretório de dados do aplicativo. A chave é
+  criptografada com `safeStorage`; quando o sistema não oferece armazenamento
+  seguro, ela pode ser usada apenas naquela geração, sem ser guardada.
 
 ## Escopo atual
 
-Incluído: etapas 1 a 3 (projeto, importação e recortes manuais).
+Incluído: etapas 1 a 5a (projeto, importação, recortes manuais, geração de
+sugestões com IA, quarentena e resumo da geração).
 
-Fora desta entrega: geração por IA, quarentena, validação em painel dividido,
-árvore de categorias, trilha de auditoria, trava de privacidade e exportação
-(issues seguintes do MVP).
+Fora desta entrega: fila de validação em painel dividido (issue #11), árvore de
+categorias, Bandeja de Atenção completa (issue #13), trilha de auditoria, trava de
+privacidade e exportação (issues seguintes do MVP). Por isso, por enquanto
+**Começar validação** apenas informa que a fila será construída na issue #11, e
+**Revisar trecho em atenção** mostra uma lista compacta e somente leitura.
 
 ## Aceite manual
 
 Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar
-um projeto sintético, importar `.txt` e `.docx`, ajustar recortes e reabrir o
-arquivo `.dialogo.sqlite` para conferir a persistência.
+um projeto sintético, importar `.txt` e `.docx`, ajustar recortes, gerar
+sugestões com o simulador (ou um provedor real, se houver chave), conferir o
+resumo 5a e a lista de trechos em atenção, e reabrir o arquivo
+`.dialogo.sqlite` para conferir a persistência.

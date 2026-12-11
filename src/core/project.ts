@@ -15,12 +15,24 @@ import {
   splitAtOffset,
   updateBoundaries,
 } from './context-units';
+import {
+  generateSuggestions,
+  getLastGenerationSummary,
+  getPendingGeneration,
+  listQuarantine,
+} from './ai-generation';
 import type {
+  AiClient,
   ContextUnitView,
   CreateProjectRequest,
+  GenerateSuggestionsRequest,
+  GenerationProgress,
+  GenerationSummary,
   ImportMaterialRequest,
   MaterialSummary,
+  PendingGenerationState,
   ProjectDetails,
+  QuarantineEntryView,
   StorageDiagnostics,
 } from './types';
 
@@ -362,6 +374,32 @@ export class DialogoProject {
   ): ContextUnitView[] {
     this.assertMaterial(materialId);
     return moveBoundary(this.db, materialId, unitId, offset);
+  }
+
+  async generateSuggestions(
+    request: GenerateSuggestionsRequest,
+    client: AiClient,
+    onProgress?: (progress: GenerationProgress) => void,
+  ): Promise<GenerationSummary> {
+    return generateSuggestions(this.db, this.projectId, request, {
+      client,
+      onProgress,
+    });
+  }
+
+  getPendingGeneration(materialId: string): PendingGenerationState {
+    this.assertMaterial(materialId);
+    return getPendingGeneration(this.db, this.projectId, materialId);
+  }
+
+  getLastGenerationSummary(materialId: string): GenerationSummary | null {
+    this.assertMaterial(materialId);
+    return getLastGenerationSummary(this.db, this.projectId, materialId);
+  }
+
+  listQuarantine(materialId: string): QuarantineEntryView[] {
+    this.assertMaterial(materialId);
+    return listQuarantine(this.db, this.projectId, materialId);
   }
 
   getStorageDiagnostics(): StorageDiagnostics {

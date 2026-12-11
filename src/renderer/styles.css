@@ -112,6 +112,8 @@ h2 {
 }
 
 input[type="text"],
+input[type="password"],
+select,
 textarea {
   width: 100%;
   padding: 9px 11px;
@@ -123,6 +125,8 @@ textarea {
 }
 
 input[type="text"]:focus,
+input[type="password"]:focus,
+select:focus,
 textarea:focus,
 button:focus-visible,
 .divider:focus-visible {
@@ -367,7 +371,111 @@ body.dragging-divider .divider {
   pointer-events: none;
 }
 
+.replace-pending {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: var(--notice);
+  border: 1px solid var(--notice-line);
+  border-radius: 8px;
+}
+
+#ai-progress-wrap {
+  margin-top: 14px;
+}
+
+#ai-progress-text {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+progress {
+  width: 100%;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf6;
+}
+
+.summary-value {
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--accent-strong);
+  line-height: 1.1;
+}
+
+.summary-label {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#quarantine-box {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--notice-line);
+  border-radius: 10px;
+  background: var(--notice);
+}
+
+#quarantine-box h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+#quarantine-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+.quarantine-item {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--notice-line);
+}
+
+.quarantine-item:last-child {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
+.quarantine-proposed {
+  display: block;
+  margin: 4px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.quarantine-reason {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.quarantine-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 @media (max-width: 780px) {
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
   .grid2 {
     grid-template-columns: 1fr;
   }

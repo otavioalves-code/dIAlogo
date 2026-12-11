@@ -15,4 +15,11 @@ export const IPC_CHANNELS = {
   mergeContextUnit: 'dialogo:merge-context-unit',
   splitContextUnit: 'dialogo:split-context-unit',
   moveContextBoundary: 'dialogo:move-context-boundary',
+  getAiSettings: 'dialogo:get-ai-settings',
+  saveAiSettings: 'dialogo:save-ai-settings',
+  clearAiKey: 'dialogo:clear-ai-key',
+  getPendingGeneration: 'dialogo:get-pending-generation',
+  generateSuggestions: 'dialogo:generate-suggestions',
+  listQuarantine: 'dialogo:list-quarantine',
+  generationProgress: 'dialogo:generation-progress',
 } as const;

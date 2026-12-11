@@ -23,6 +23,28 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.splitContextUnit, materialId, offset),
   moveBoundary: (materialId, unitId, offset) =>
     invoke(IPC_CHANNELS.moveContextBoundary, materialId, unitId, offset),
+  getAiSettings: (provider) => invoke(IPC_CHANNELS.getAiSettings, provider),
+  saveAiSettings: (request) =>
+    invoke(IPC_CHANNELS.saveAiSettings, request),
+  clearAiKey: (provider) => invoke(IPC_CHANNELS.clearAiKey, provider),
+  getPendingGeneration: (materialId) =>
+    invoke(IPC_CHANNELS.getPendingGeneration, materialId),
+  generateSuggestions: (request) =>
+    invoke(IPC_CHANNELS.generateSuggestions, request),
+  listQuarantine: (materialId) =>
+    invoke(IPC_CHANNELS.listQuarantine, materialId),
+  onGenerationProgress: (callback) => {
+    const listener = (
+      _event: unknown,
+      progress: Parameters<typeof callback>[0],
+    ): void => {
+      callback(progress);
+    };
+    ipcRenderer.on(IPC_CHANNELS.generationProgress, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.generationProgress, listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('dialogo', bridge);

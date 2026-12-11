@@ -19,6 +19,8 @@ import {
 
 let directory = '';
 let projectFile = '';
+let generationProjectFile = '';
+let generationUserData = '';
 let txtPath = '';
 let docxPath = '';
 let fallbackPath = '';
@@ -41,14 +43,20 @@ function electronEnvironment(): Record<string, string> {
   return environment;
 }
 
-async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(options: {
+  env?: Record<string, string>;
+  userDataDir?: string;
+} = {}): Promise<{ app: ElectronApplication; page: Page }> {
   let lastError: unknown = null;
   let lastDiagnostics: string[] = [];
+  const args = options.userDataDir
+    ? ['.', `--user-data-dir=${options.userDataDir}`]
+    : ['.'];
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const app = await electron.launch({
-      args: ['.'],
+      args,
       cwd: process.cwd(),
-      env: electronEnvironment(),
+      env: { ...electronEnvironment(), ...options.env },
       timeout: 60000,
     });
     const diagnostics: string[] = [];
@@ -103,7 +111,9 @@ async function unitTexts(page: Page): Promise<string[]> {
 
 beforeAll(async () => {
   directory = tempDir('dialogo-e2e-');
+  generationUserData = tempDir('dialogo-e2e-userdata-');
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
+  generationProjectFile = newProjectFile(directory, 'pipeline-bardin');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
   fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
@@ -118,6 +128,7 @@ afterAll(async () => {
     }
   }
   rmSync(directory, { recursive: true, force: true });
+  rmSync(generationUserData, { recursive: true, force: true });
 });
 
 describe('janela Electron ponta a ponta', () => {
@@ -466,5 +477,637 @@ describe('janela Electron ponta a ponta', () => {
     await page.getByTestId('edit-units-E01').click();
     await waitForUnitCount(page, editedUnitCount);
     expect((await unitTexts(page)).length).toBe(editedUnitCount);
+  });
+
+  it('gera sugestões no simulador, mostra o resumo 5a e persiste a quarentena', async () => {
+    const { app, page } = await launch({
+      env: { DIALOGO_AI_SIMULATOR: '1' },
+      userDataDir: generationUserData,
+    });
+
+    const userData = await app.evaluate(({ app: electronApp }) =>
+      electronApp.getPath('userData'),
+    );
+    expect(userData.toLowerCase()).toBe(generationUserData.toLowerCase());
+
+    const httpRequests: string[] = [];
+    page.on('request', (request) => {
+      if (/^https?:/i.test(request.url())) {
+        httpRequests.push(request.url());
+      }
+    });
+
+    await page.getByTestId('project-path').fill(generationProjectFile);
+    await page.getByTestId('project-title').fill('Pipeline Bardin E2E');
+    await page.getByTestId('project-objective').fill('Objetivo fictício.');
+    await page.getByTestId('create-project').click();
+    await page.waitForSelector('[data-testid="workspace-screen"]', {
+      state: 'visible',
+    });
+    await page.getByTestId('anonymization-ack').check();
+    await page.getByTestId('material-path').fill(txtPath);
+    await page.getByTestId('material-code').fill('E01_SINTETICO');
+    await page.getByTestId('material-title').fill('Entrevista fictícia');
+    await page.getByTestId('import-material').click();
+    await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+    await page.waitForFunction(
+      () =>
+        Array.from(
+          document.querySelectorAll('[data-testid="generation-material"] option'),
+        ).some((option) => option.textContent?.includes('E01_SINTETICO') === true),
+    );
+    await page.getByTestId('ai-provider').selectOption('local');
+    await page.getByTestId('ai-model').fill('modelo-simulado-e2e');
+    await page
+      .getByTestId('ai-base-url')
+      .fill('http://localhost:11434/v1');
+    await page.getByTestId('ai-batch-size').selectOption('5');
+    await page.evaluate(() => {
+      const scope = window as typeof window & {
+        generationProgressLog?: Array<{
+          phase: string;
+          batchesCompleted: number;
+          batchIndex: number;
+          batchCount: number;
+        }>;
+      };
+      scope.generationProgressLog = [];
+      window.dialogo?.onGenerationProgress((progress) => {
+        scope.generationProgressLog?.push({
+          phase: progress.phase,
+          batchesCompleted: progress.batchesCompleted,
+          batchIndex: progress.batchIndex,
+          batchCount: progress.batchCount,
+        });
+      });
+    });
+    await page.getByTestId('generate-suggestions').click();
+
+    await page.waitForSelector('[data-testid="generation-summary"]', {
+      state: 'visible',
+      timeout: 30000,
+    });
+    expect(await page.getByTestId('summary-material').textContent()).toContain(
+      'E01_SINTETICO',
+    );
+    expect(await page.getByTestId('summary-contexts').textContent()).toBe('3');
+    expect(await page.getByTestId('summary-suggestions').textContent()).toBe('2');
+    expect(await page.getByTestId('summary-quarantine').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-details').textContent()).toContain(
+      '1 lote(s)',
+    );
+
+    const progress = await page.evaluate(() => {
+      const scope = window as typeof window & {
+        generationProgressLog?: Array<{
+          phase: string;
+          batchesCompleted: number;
+          batchIndex: number;
+          batchCount: number;
+        }>;
+      };
+      return scope.generationProgressLog ?? [];
+    });
+    expect(progress.every((item) => item.batchCount === 1)).toBe(true);
+    expect(progress.find((item) => item.phase === 'preparing')).toMatchObject({
+      batchesCompleted: 0,
+      batchIndex: 0,
+    });
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 0,
+      ),
+    ).toHaveLength(1); // lote inicial; repair/saving não contam
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 1,
+      ),
+    ).toHaveLength(1); // somente lote concluído; finished não entra aqui
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 1,
+      )[0],
+    ).toMatchObject({ batchIndex: 1 });
+    expect(
+      progress.filter((item) => item.phase === 'repair').every(
+        (item) => item.batchesCompleted === 0,
+      ),
+    ).toBe(true);
+    expect(
+      progress.filter((item) => item.phase === 'saving').every(
+        (item) => item.batchesCompleted === 0,
+      ),
+    ).toBe(true);
+    expect(progress.at(-1)).toMatchObject({
+      phase: 'finished',
+      batchesCompleted: 1,
+      batchIndex: 1,
+      batchCount: 1,
+    });
+    expect(progress.filter((item) => item.phase === 'repair').length).toBe(1);
+    const progressBar = page.locator('#ai-progress-bar');
+    expect(
+      await progressBar.evaluate(
+        (element) => (element as HTMLProgressElement).value,
+      ),
+    ).toBe(1);
+    expect(
+      await progressBar.evaluate(
+        (element) => (element as HTMLProgressElement).max,
+      ),
+    ).toBe(1);
+
+    await page.getByTestId('start-validation').click();
+    expect(await page.getByTestId('summary-message').textContent()).toContain(
+      'issue #11',
+    );
+
+    await page.getByTestId('review-attention').click();
+    await page.waitForSelector('[data-testid="quarantine-item"]');
+    expect(await page.getByTestId('quarantine-item').count()).toBe(1);
+    const quarantineText = await page
+      .getByTestId('quarantine-item')
+      .first()
+      .textContent();
+    expect(quarantineText).toContain('CU-003');
+    expect(quarantineText).toContain('Paráfrase');
+
+    await page.getByTestId('view-contexts').click();
+    await page.waitForSelector('#context-panel', { state: 'visible' });
+    await waitForUnitCount(page, 3);
+
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-testid="ai-pending"]')
+          ?.textContent?.includes('2 sugestão(ões)') === true &&
+        document
+          .querySelector('[data-testid="ai-pending"]')
+          ?.textContent?.includes('1 trecho(s) em atenção') === true,
+    );
+    expect(httpRequests).toEqual([]);
+
+    await app.close();
+
+    const db = openRawDatabase(generationProjectFile);
+    try {
+      const material = db
+        .prepare(
+          'SELECT id, content_text FROM research_materials WHERE external_code = ?',
+        )
+        .get('E01_SINTETICO') as
+        | { id: string; content_text: string }
+        | undefined;
+      expect(material).toBeTruthy();
+      if (!material) {
+        throw new Error('Material E01_SINTETICO não persistido');
+      }
+
+      const run = db
+        .prepare(
+          `SELECT status, contexts_analyzed, suggestions_count, quarantine_count
+           FROM generation_runs WHERE material_id = ?`,
+        )
+        .get(material.id) as
+        | {
+            status: string;
+            contexts_analyzed: number;
+            suggestions_count: number;
+            quarantine_count: number;
+          }
+        | undefined;
+      expect(run).toEqual({
+        status: 'concluida',
+        contexts_analyzed: 3,
+        suggestions_count: 2,
+        quarantine_count: 1,
+      });
+
+      const suggestions = db
+        .prepare(
+          `SELECT s.decision_status, s.proposed_verbatim_text,
+                  ru.created_by, ru.review_status
+           FROM ai_suggestions s
+           JOIN registration_units ru ON ru.id = s.registration_unit_id
+           WHERE s.project_id = (SELECT project_id FROM research_materials WHERE id = ?)`,
+        )
+        .all(material.id) as Array<{
+        decision_status: string;
+        proposed_verbatim_text: string;
+        created_by: string;
+        review_status: string;
+      }>;
+      expect(suggestions).toHaveLength(2);
+      for (const suggestion of suggestions) {
+        expect(suggestion.decision_status).toBe('pendente');
+        expect(suggestion.created_by).toBe('ia');
+        expect(suggestion.review_status).toBe('pendente_ia');
+        expect(material.content_text).toContain(
+          suggestion.proposed_verbatim_text,
+        );
+      }
+
+      const quarantine = db
+        .prepare(
+          `SELECT retention_reason, outcome
+           FROM quarantined_suggestions
+           WHERE context_unit_id IN (
+             SELECT id FROM context_units WHERE research_material_id = ?
+           )`,
+        )
+        .all(material.id) as Array<{
+        retention_reason: string;
+        outcome: string;
+      }>;
+      expect(quarantine).toEqual([
+        { retention_reason: 'QUARANTINED_PARAPHRASE', outcome: 'pendente' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('registra a ocorrência desambiguada escolhida pelas âncoras', async () => {
+    const repeatedContent = [
+      'repete aqui.',
+      'Outra frase sintética.',
+      'repete aqui.',
+      'E04_SINTETICO',
+      '',
+    ].join('\n');
+    const repeatedPath = writeTxt(directory, 'relato-repetido.txt', repeatedContent);
+
+    const { app, page } = await launch({
+      env: { DIALOGO_AI_SIMULATOR: '1' },
+      userDataDir: generationUserData,
+    });
+
+    await page.getByTestId('project-path').fill(generationProjectFile);
+    await page.getByTestId('open-project').click();
+    await page.waitForSelector('[data-testid="workspace-screen"]', {
+      state: 'visible',
+    });
+    await page.getByTestId('anonymization-ack').check();
+    await page.getByTestId('material-path').fill(repeatedPath);
+    await page.getByTestId('material-code').fill('E04_SINTETICO');
+    await page.getByTestId('material-title').fill('Relato com repetição');
+    await page.getByTestId('import-material').click();
+    await page.waitForSelector('[data-testid="material-code-E04_SINTETICO"]');
+
+    const materialValue = await page.$$eval(
+      '[data-testid="generation-material"] option',
+      (options) =>
+        (options.find(
+          (option) =>
+            option instanceof HTMLOptionElement &&
+            option.textContent?.includes('E04_SINTETICO') === true,
+        ) as HTMLOptionElement | undefined)?.value ?? '',
+    );
+    expect(materialValue).not.toBe('');
+    await page.getByTestId('generation-material').selectOption(materialValue);
+    await page.getByTestId('ai-provider').selectOption('local');
+    await page.getByTestId('ai-model').fill('modelo-simulado-e2e');
+    await page
+      .getByTestId('ai-base-url')
+      .fill('http://localhost:11434/v1');
+    await page.getByTestId('ai-batch-size').selectOption('5');
+    await page.getByTestId('generate-suggestions').click();
+
+    await page.waitForSelector('[data-testid="generation-summary"]', {
+      state: 'visible',
+      timeout: 30000,
+    });
+    expect(await page.getByTestId('summary-material').textContent()).toContain(
+      'E04_SINTETICO',
+    );
+    expect(await page.getByTestId('summary-contexts').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-suggestions').textContent()).toBe('1');
+    expect(await page.getByTestId('summary-quarantine').textContent()).toBe('0');
+
+    await app.close();
+
+    const db = openRawDatabase(generationProjectFile);
+    try {
+      const material = db
+        .prepare(
+          'SELECT id, content_text FROM research_materials WHERE external_code = ?',
+        )
+        .get('E04_SINTETICO') as
+        | { id: string; content_text: string }
+        | undefined;
+      expect(material).toBeTruthy();
+      if (!material) {
+        throw new Error('Material E04_SINTETICO não persistido');
+      }
+
+      const suggestion = db
+        .prepare(
+          `SELECT ru.start_offset, ru.end_offset, ru.verbatim_text
+           FROM registration_units ru
+           JOIN ai_suggestions s ON s.registration_unit_id = ru.id
+           WHERE ru.research_material_id = ?`,
+        )
+        .get(material.id) as
+        | { start_offset: number; end_offset: number; verbatim_text: string }
+        | undefined;
+      expect(suggestion).toBeTruthy();
+      if (!suggestion) {
+        throw new Error('Sugestão desambiguada não persistida');
+      }
+
+      const first = material.content_text.indexOf('repete aqui.');
+      const second = material.content_text.indexOf('repete aqui.', first + 1);
+      expect(second).toBeGreaterThan(first);
+      expect(suggestion.verbatim_text).toBe('repete aqui.');
+      expect(suggestion.start_offset).toBe(second);
+      expect(suggestion.end_offset).toBe(second + 'repete aqui.'.length);
+      expect(material.content_text.slice(second, second + 'repete aqui.'.length)).toBe(
+        suggestion.verbatim_text,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('trocar de provedor limpa a chave digitada para não usá-la no provedor errado', async () => {
+    const providerChangeUserData = tempDir('dialogo-provider-key-');
+    const { app, page } = await launch({ userDataDir: providerChangeUserData });
+    try {
+      await page.evaluate(() => {
+        const welcome = document.getElementById('welcome-screen');
+        const workspace = document.getElementById('workspace-screen');
+        if (welcome) {
+          welcome.hidden = true;
+        }
+        if (workspace) {
+          workspace.hidden = false;
+        }
+      });
+      await page.getByTestId('ai-provider').selectOption('openai');
+      await page.getByTestId('ai-api-key').fill('chave-ficticia-openai');
+      await page.getByTestId('ai-provider').selectOption('anthropic');
+
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe('');
+    } finally {
+      try {
+        await app.close();
+      } catch {
+        // O aplicativo já pode ter sido fechado pelo teste.
+      }
+      rmSync(providerChangeUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('usa chave só nesta geração quando armazenamento seguro indisponível', async () => {
+    const keyOnlyProjectFile = newProjectFile(directory, 'key-only');
+    const keyOnlyMaterialPath = writeTxt(
+      directory,
+      'key-only-sintetica.txt',
+      'E01_KEYONLY\nRelato totalmente fictício.\n',
+    );
+    const keyOnlyUserData = tempDir('dialogo-key-only-');
+    const { app, page } = await launch({ userDataDir: keyOnlyUserData });
+    const typedKey = 'chave-ficticia-nao-salva';
+    try {
+      await page.getByTestId('project-path').fill(keyOnlyProjectFile);
+      await page.getByTestId('project-title').fill('Chave só nesta geração');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(keyOnlyMaterialPath);
+      await page.getByTestId('material-code').fill('E01_KEYONLY');
+      await page.getByTestId('material-title').fill('Material fictício');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_KEYONLY"]');
+
+      await page.getByTestId('ai-provider').selectOption('openai');
+      await page.getByTestId('ai-model').fill('modelo-key-only');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('https://api.openai.com/v1');
+
+      const materialId = await page.getByTestId('generation-material').inputValue();
+      await app.evaluate(({ ipcMain }) => {
+        const scope = globalThis as typeof globalThis & {
+          keyOnlyCalls?: { save?: unknown; generate?: unknown };
+        };
+        scope.keyOnlyCalls = {};
+
+        // `window.dialogo` é imutável; intercepta os canais no processo principal.
+        ipcMain.removeHandler('dialogo:get-ai-settings');
+        ipcMain.handle('dialogo:get-ai-settings', (_event, provider?: string) => ({
+          ok: true,
+          value: {
+            provider: provider ?? 'openai',
+            model: 'modelo-key-only',
+            baseUrl: 'https://api.openai.com/v1',
+            hasStoredKey: false,
+            simulator: false,
+            encryptionAvailable: false,
+            warning:
+              'Este sistema não oferece armazenamento seguro. A chave digitada será usada apenas nesta geração e não será guardada.',
+          },
+        }));
+        ipcMain.removeHandler('dialogo:save-ai-settings');
+        ipcMain.handle('dialogo:save-ai-settings', (_event, request: unknown) => {
+          scope.keyOnlyCalls!.save = request;
+          const saved = request as {
+            provider: string;
+            model: string;
+            baseUrl: string;
+          };
+          return {
+            ok: true,
+            value: {
+              provider: saved.provider,
+              model: saved.model,
+              baseUrl: saved.baseUrl,
+              hasStoredKey: false,
+              simulator: false,
+              encryptionAvailable: false,
+              warning: '',
+            },
+          };
+        });
+        ipcMain.removeHandler('dialogo:get-pending-generation');
+        ipcMain.handle('dialogo:get-pending-generation', () => ({
+          ok: true,
+          value: { suggestions: 0, quarantine: 0 },
+        }));
+        ipcMain.removeHandler('dialogo:generate-suggestions');
+        ipcMain.handle('dialogo:generate-suggestions', (_event, request: unknown) => {
+          scope.keyOnlyCalls!.generate = request;
+          const generated = request as {
+            materialId: string;
+            provider: string;
+            model: string;
+            batchSize: number;
+          };
+          const now = new Date().toISOString();
+          return {
+            ok: true,
+            value: {
+              runId: 'run-key-only',
+              materialId: generated.materialId,
+              materialExternalCode: 'E01_KEYONLY',
+              materialTitle: 'Material fictício',
+              provider: generated.provider,
+              model: generated.model,
+              batchSize: generated.batchSize,
+              batches: 1,
+              contextsAnalyzed: 1,
+              suggestionsCount: 0,
+              quarantineCount: 0,
+              startedAt: now,
+              finishedAt: now,
+            },
+          };
+        });
+      });
+
+      await page.getByTestId('ai-api-key').fill(typedKey);
+      await page.getByTestId('ai-remember-key').check();
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 5000,
+      });
+
+      const calls = await app.evaluate(() => {
+        const scope = globalThis as typeof globalThis & {
+          keyOnlyCalls?: { save?: unknown; generate?: unknown };
+        };
+        return scope.keyOnlyCalls ?? {};
+      });
+      expect(materialId).not.toBe('');
+      expect(calls.save).toMatchObject({
+        provider: 'openai',
+        rememberApiKey: false,
+      });
+      expect(Object.keys(calls.save as object)).not.toContain('apiKey');
+      expect(calls.generate).toMatchObject({
+        provider: 'openai',
+        apiKey: typedKey,
+      });
+      expect(calls.generate).not.toMatchObject({ apiKey: '' });
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe(typedKey);
+    } finally {
+      try {
+        await app.close();
+      } catch {
+        // O aplicativo já pode ter sido fechado pelo teste.
+      }
+      rmSync(keyOnlyUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('consulta chave por provedor e limpar chave preserva edições não salvas', async () => {
+    const keyUserData = tempDir('dialogo-keys-');
+    let app: ElectronApplication | null = null;
+    try {
+      writeTxt(
+        keyUserData,
+        'ai-keys.json',
+        JSON.stringify({ openai: 'YQ==', anthropic: 'Yg==' }),
+      );
+      writeTxt(
+        keyUserData,
+        'ai-settings.json',
+        JSON.stringify({
+          provider: 'openai',
+          model: 'modelo-salvo',
+          baseUrl: 'https://api.openai.com/v1',
+        }),
+      );
+
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: keyUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      const keyStatus = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const hasStoredKey = async (provider?: 'openai' | 'anthropic' | 'local') => {
+          const result = await api.getAiSettings(provider);
+          if (!result.ok) {
+            throw new Error(result.message);
+          }
+          return result.value.hasStoredKey;
+        };
+        return {
+          savedProvider: await hasStoredKey(),
+          openai: await hasStoredKey('openai'),
+          anthropic: await hasStoredKey('anthropic'),
+          local: await hasStoredKey('local'),
+        };
+      });
+      expect(keyStatus).toEqual({
+        savedProvider: true,
+        openai: true,
+        anthropic: true,
+        local: false,
+      });
+
+      await page.evaluate(() => {
+        const welcome = document.getElementById('welcome-screen');
+        const workspace = document.getElementById('workspace-screen');
+        if (welcome) {
+          welcome.hidden = true;
+        }
+        if (workspace) {
+          workspace.hidden = false;
+        }
+      });
+      await page.getByTestId('ai-provider').selectOption('anthropic');
+      await page.waitForFunction(() => {
+        const button = document.querySelector(
+          '[data-testid="clear-ai-key"]',
+        ) as HTMLButtonElement | null;
+        return button?.disabled === false;
+      });
+      await page.getByTestId('ai-model').fill('modelo-nao-salvo');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('https://api.anthropic.com/v1-nao-salvo');
+      await page.getByTestId('ai-api-key').fill('chave-ficticia-nao-salva');
+      await page.getByTestId('ai-remember-key').uncheck();
+
+      await page.getByTestId('clear-ai-key').click();
+      await page.waitForFunction(() => {
+        const button = document.querySelector(
+          '[data-testid="clear-ai-key"]',
+        ) as HTMLButtonElement | null;
+        return button?.disabled === true;
+      });
+
+      expect(await page.getByTestId('ai-provider').inputValue()).toBe('anthropic');
+      expect(await page.getByTestId('ai-model').inputValue()).toBe(
+        'modelo-nao-salvo',
+      );
+      expect(await page.getByTestId('ai-base-url').inputValue()).toBe(
+        'https://api.anthropic.com/v1-nao-salvo',
+      );
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe(
+        'chave-ficticia-nao-salva',
+      );
+      expect(await page.getByTestId('ai-remember-key').isChecked()).toBe(false);
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(keyUserData, { recursive: true, force: true });
+    }
   });
 });
