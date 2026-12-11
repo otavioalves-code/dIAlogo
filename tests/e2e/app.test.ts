@@ -830,6 +830,35 @@ describe('janela Electron ponta a ponta', () => {
     }
   });
 
+  it('trocar de provedor limpa a chave digitada para não usá-la no provedor errado', async () => {
+    const providerChangeUserData = tempDir('dialogo-provider-key-');
+    const { app, page } = await launch({ userDataDir: providerChangeUserData });
+    try {
+      await page.evaluate(() => {
+        const welcome = document.getElementById('welcome-screen');
+        const workspace = document.getElementById('workspace-screen');
+        if (welcome) {
+          welcome.hidden = true;
+        }
+        if (workspace) {
+          workspace.hidden = false;
+        }
+      });
+      await page.getByTestId('ai-provider').selectOption('openai');
+      await page.getByTestId('ai-api-key').fill('chave-ficticia-openai');
+      await page.getByTestId('ai-provider').selectOption('anthropic');
+
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe('');
+    } finally {
+      try {
+        await app.close();
+      } catch {
+        // O aplicativo já pode ter sido fechado pelo teste.
+      }
+      rmSync(providerChangeUserData, { recursive: true, force: true });
+    }
+  });
+
   it('usa chave só nesta geração quando armazenamento seguro indisponível', async () => {
     const keyOnlyProjectFile = newProjectFile(directory, 'key-only');
     const keyOnlyMaterialPath = writeTxt(
@@ -958,6 +987,7 @@ describe('janela Electron ponta a ponta', () => {
         provider: 'openai',
         rememberApiKey: false,
       });
+      expect(Object.keys(calls.save as object)).not.toContain('apiKey');
       expect(calls.generate).toMatchObject({
         provider: 'openai',
         apiKey: typedKey,

@@ -364,7 +364,12 @@ async function saveSettingsFromForm(showMessage: boolean): Promise<{
     const keySettings = await unwrap(api.getAiSettings(request.provider));
     if (!keySettings.encryptionAvailable) {
       keyOnlyThisGeneration = true;
-      effectiveRequest = { ...request, rememberApiKey: false };
+      effectiveRequest = {
+        provider: request.provider,
+        model: request.model,
+        baseUrl: request.baseUrl,
+        rememberApiKey: false,
+      };
     }
   }
 
@@ -390,6 +395,7 @@ async function saveSettingsFromForm(showMessage: boolean): Promise<{
 function handleProviderChange(): void {
   const provider = element<HTMLSelectElement>('ai-provider').value as AiProviderKind;
   applyProviderDefaults(provider);
+  element<HTMLInputElement>('ai-api-key').value = '';
   hasStoredKey = false;
   updateClearKeyState();
   setMessage(element('ai-settings-message'), '', null);
