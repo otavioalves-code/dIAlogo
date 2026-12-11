@@ -1,0 +1,576 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { parsePromptUnits } from '../../src/core/ai-simulator';
+import { DialogoProject } from '../../src/core/project';
+import { sliceCodePoints } from '../../src/core/text-offsets';
+import type {
+  AiClient,
+  AiCompletionRequest,
+  CategoryTreeNodeView,
+  ContextUnitView,
+  GenerateSuggestionsRequest,
+} from '../../src/core/types';
+import {
+  SYNTHETIC_TXT,
+  cleanupTestState,
+  createSyntheticProject,
+  openRawDatabase,
+  readMaterialContent,
+  tempDir,
+  writeTxt,
+} from './helpers';
+
+type PromptUnit = ReturnType<typeof parsePromptUnits>[number];
+
+interface CandidateSpec {
+  codeName: string;
+  categoryName: string;
+  subcategoryName?: string;
+}
+
+const opened: DialogoProject[] = [];
+const directories: string[] = [];
+
+afterEach(() => {
+  cleanupTestState(opened, directories);
+});
+
+async function importedProject(): Promise<{
+  project: DialogoProject;
+  materialId: string;
+  units: ContextUnitView[];
+  materialText: string;
+}> {
+  const directory = tempDir();
+  directories.push(directory);
+  const project = createSyntheticProject(directory, opened, {
+    researchObjective: 'Compreender o acolhimento em um serviço fictício.',
+    methodologyNotes: 'Análise de Conteúdo segundo Bardin.',
+  });
+  const materialPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
+  const material = await project.importMaterial({
+    filePath: materialPath,
+    externalCode: 'E01_SINTETICO',
+  });
+  return {
+    project,
+    materialId: material.id,
+    units: project.listContextUnits(material.id),
+    materialText: readMaterialContent(project.filePath, 'E01_SINTETICO'),
+  };
+}
+
+function request(materialId: string): GenerateSuggestionsRequest {
+  return {
+    materialId,
+    provider: 'local',
+    model: 'modelo-simulado',
+    baseUrl: 'http://localhost:11434/v1',
+    apiKey: '',
+    batchSize: 1,
+    replacePending: false,
+  };
+}
+
+function firstLine(text: string): string {
+  const line = text
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  return line ?? text.trim();
+}
+
+function scriptedClient(
+  spec: (unit: PromptUnit, callIndex: number) => CandidateSpec,
+): AiClient {
+  const calls: AiCompletionRequest[] = [];
+  return {
+    async complete(input) {
+      calls.push(input);
+      const units = parsePromptUnits(input.userPrompt);
+      const callIndex = calls.length - 1;
+      return JSON.stringify({
+        analyzed_context_unit_ids: units.map((unit) => unit.id),
+        candidate_units: units.map((unit, position) => {
+          const candidate = spec(unit, callIndex + position);
+          return {
+            context_unit_id: unit.id,
+            verbatim_quote: firstLine(unit.text),
+            prefix_anchor: null,
+            suffix_anchor: null,
+            justification_text: `Justificativa sintética ${callIndex + position + 1}.`,
+            coding_basis: 'indutivo',
+            proposed_code_name: candidate.codeName,
+            proposed_category_name: candidate.categoryName,
+            proposed_subcategory_name: candidate.subcategoryName ?? null,
+          };
+        }),
+      });
+    },
+  };
+}
+
+async function generate(
+  project: DialogoProject,
+  materialId: string,
+  spec: (unit: PromptUnit, callIndex: number) => CandidateSpec,
+): Promise<void> {
+  const summary = await project.generateSuggestions(
+    request(materialId),
+    scriptedClient(spec),
+  );
+  expect(summary.suggestionsCount).toBe(summary.contextsAnalyzed);
+}
+
+function defaultSpec(_unit: PromptUnit, callIndex: number): CandidateSpec {
+  return callIndex % 2 === 0
+    ? {
+        codeName: 'Acolhimento',
+        categoryName: 'Experiência de cuidado',
+        subcategoryName: 'Recepção',
+      }
+    : {
+        codeName: 'Continuidade do cuidado',
+        categoryName: 'Organização do cuidado',
+      };
+}
+
+function acceptAll(project: DialogoProject, materialId: string): void {
+  const queue = project.getValidationQueue(materialId);
+  for (const unit of queue.units) {
+    for (const suggestion of unit.suggestions) {
+      if (suggestion.reviewStatus === 'pendente_ia') {
+        project.acceptSuggestion(suggestion.suggestionId);
+      }
+    }
+  }
+}
+
+function rows<T>(
+  projectFile: string,
+  sql: string,
+  ...params: Array<string | number>
+): T[] {
+  const db = openRawDatabase(projectFile);
+  try {
+    return db.prepare(sql).all(...params) as unknown as T[];
+  } finally {
+    db.close();
+  }
+}
+
+function walk(nodes: CategoryTreeNodeView[]): CategoryTreeNodeView[] {
+  return nodes.flatMap((node) => [node, ...walk(node.children)]);
+}
+
+function findNode(
+  project: DialogoProject,
+  nodeId: string,
+): CategoryTreeNodeView | null {
+  const tree = project.getCategoryTree();
+  return (
+    walk([...tree.categories, ...tree.uncategorizedCodes]).find(
+      (node) => node.id === nodeId,
+    ) ?? null
+  );
+}
+
+describe('árvore de categorias (etapa 6)', () => {
+  it('monta Categoria > Subcategoria > Código e conta só unidades validadas', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+
+    const queue = project.getValidationQueue(materialId);
+    project.acceptSuggestion(queue.units[0]!.suggestions[0]!.suggestionId);
+    project.acceptSuggestion(queue.units[2]!.suggestions[0]!.suggestionId);
+
+    const tree = project.getCategoryTree();
+    expect(tree.totalValidated).toBe(2);
+    expect(tree.categories).toHaveLength(1);
+    expect(tree.uncategorizedCodes).toEqual([]);
+
+    const experience = tree.categories.find(
+      (category) => category.name === 'Experiência de cuidado',
+    )!;
+    expect(experience.kind).toBe('category');
+    expect(experience.validatedCount).toBe(2);
+
+    const reception = experience.children.find(
+      (child) => child.kind === 'subcategory',
+    )!;
+    expect(reception.name).toBe('Recepção');
+    expect(reception.parentId).toBe(experience.id);
+    expect(reception.validatedCount).toBe(2);
+
+    const code = reception.children.find((child) => child.kind === 'code')!;
+    expect(code.name).toBe('Acolhimento');
+    expect(code.categoryId).toBe(reception.id);
+    expect(code.validatedCount).toBe(2);
+
+    // Nenhum nó pode ter Código como pai: a árvore tem no máximo dois níveis.
+    expect(walk(tree.categories).every((node) => node.kind !== 'code' || node.children.length === 0)).toBe(true);
+
+    acceptAll(project, materialId);
+    const after = project.getCategoryTree();
+    expect(after.totalValidated).toBe(3);
+    expect(after.categories).toHaveLength(2);
+    expect(
+      after.categories.find((category) => category.name === 'Experiência de cuidado')
+        ?.validatedCount,
+    ).toBe(2);
+    expect(
+      after.categories.find((category) => category.name === 'Organização do cuidado')
+        ?.validatedCount,
+    ).toBe(1);
+  });
+
+  it('lista trechos literais, a Unidade de Contexto de origem e o Material', async () => {
+    const { project, materialId, materialText } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    acceptAll(project, materialId);
+
+    const tree = project.getCategoryTree();
+    const experience = tree.categories.find(
+      (category) => category.name === 'Experiência de cuidado',
+    )!;
+    const detail = project.getCategoryNodeEvidence(experience.id);
+    expect(detail.kind).toBe('category');
+    expect(detail.validatedCount).toBe(2);
+    expect(detail.evidence).toHaveLength(2);
+
+    for (const evidence of detail.evidence) {
+      expect(evidence.materialExternalCode).toBe('E01_SINTETICO');
+      expect(evidence.contextUnitDisplayId).toMatch(/^CU-\d{3}$/);
+      expect(evidence.contextUnitExcerpt.length).toBeGreaterThan(0);
+      expect(evidence.verbatimText.length).toBeGreaterThan(0);
+      expect(
+        sliceCodePoints(
+          materialText,
+          evidence.startOffset,
+          evidence.endOffset,
+        ),
+      ).toBe(evidence.verbatimText);
+      expect(evidence.codeName).toBe('Acolhimento');
+    }
+
+    const code = walk(tree.categories).find(
+      (node) => node.kind === 'code' && node.name === 'Acolhimento',
+    )!;
+    const codeDetail = project.getCategoryNodeEvidence(code.id);
+    expect(codeDetail.kind).toBe('code');
+    expect(codeDetail.evidence).toHaveLength(2);
+    expect(codeDetail.evidence.map((item) => item.codeId)).toEqual([
+      code.id,
+      code.id,
+    ]);
+
+    const reception = experience.children.find(
+      (child) => child.kind === 'subcategory',
+    )!;
+    const receptionDetail = project.getCategoryNodeEvidence(reception.id);
+    expect(receptionDetail.kind).toBe('subcategory');
+    expect(receptionDetail.validatedCount).toBe(2);
+    expect(receptionDetail.evidence).toHaveLength(2);
+
+    expect(() => project.getCategoryNodeEvidence('no-such-node')).toThrow(
+      /não encontrado/i,
+    );
+  });
+
+  it('move Códigos e Subcategorias sem criar ciclo nem terceiro nível', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    acceptAll(project, materialId);
+
+    let tree = project.getCategoryTree();
+    const experience = tree.categories.find(
+      (category) => category.name === 'Experiência de cuidado',
+    )!;
+    const organization = tree.categories.find(
+      (category) => category.name === 'Organização do cuidado',
+    )!;
+    const reception = experience.children.find(
+      (child) => child.kind === 'subcategory',
+    )!;
+    const code = reception.children.find((child) => child.kind === 'code')!;
+
+    tree = project.moveCategoryNode({
+      nodeType: 'code',
+      nodeId: code.id,
+      targetCategoryId: organization.id,
+    });
+    expect(
+      findNode(project, code.id)?.categoryId,
+    ).toBe(organization.id);
+    expect(
+      tree.categories.find((category) => category.id === organization.id)
+        ?.validatedCount,
+    ).toBe(3);
+    expect(
+      tree.categories.find((category) => category.id === experience.id)
+        ?.validatedCount,
+    ).toBe(0);
+    expect(project.getCategoryNodeEvidence(code.id).evidence).toHaveLength(2);
+
+    tree = project.moveCategoryNode({
+      nodeType: 'category',
+      nodeId: reception.id,
+      targetCategoryId: organization.id,
+    });
+    expect(
+      tree.categories.find((category) => category.id === organization.id)
+        ?.children.some(
+          (child) => child.id === reception.id && child.kind === 'subcategory',
+        ),
+    ).toBe(true);
+    expect(
+      tree.categories.find((category) => category.id === experience.id)
+        ?.children,
+    ).toEqual([]);
+
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'code',
+        nodeId: code.id,
+        targetCategoryId: 'no-such-category',
+      }),
+    ).toThrow(/não encontrada/i);
+
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'category',
+        nodeId: organization.id,
+        targetCategoryId: experience.id,
+      }),
+    ).toThrow(/Categoria principal não pode ser movida/i);
+
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'category',
+        nodeId: reception.id,
+        targetCategoryId: code.id,
+      }),
+    ).toThrow(/não encontrada/i);
+
+    // A Subcategoria continua no segundo nível e nenhum Código ganhou filhos.
+    tree = project.getCategoryTree();
+    const levels = rows<{ level: number; parent_id: string | null }>(
+      project.filePath,
+      'SELECT level, parent_id FROM categories ORDER BY level ASC',
+    );
+    expect(levels.every((row) => row.level === 1 || row.level === 2)).toBe(true);
+    expect(
+      levels
+        .filter((row) => row.level === 2)
+        .every((row) => row.parent_id !== null),
+    ).toBe(true);
+    expect(
+      walk(tree.categories).every(
+        (node) => node.kind !== 'code' || node.children.length === 0,
+      ),
+    ).toBe(true);
+
+    tree = project.moveCategoryNode({
+      nodeType: 'code',
+      nodeId: code.id,
+      targetCategoryId: null,
+    });
+    expect(tree.uncategorizedCodes.map((node) => node.id)).toEqual([code.id]);
+    expect(findNode(project, code.id)?.validatedCount).toBe(2);
+    expect(project.getCategoryNodeEvidence(code.id).evidence).toHaveLength(2);
+  });
+
+  it('renomeia um Código preservando vínculos e registrando auditoria', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    acceptAll(project, materialId);
+
+    const tree = project.getCategoryTree();
+    const code = walk(tree.categories).find(
+      (node) => node.kind === 'code' && node.name === 'Acolhimento',
+    )!;
+    const linksBefore = rows<{ registration_unit_id: string; code_id: string }>(
+      project.filePath,
+      'SELECT registration_unit_id, code_id FROM unit_codes WHERE code_id = ?',
+      code.id,
+    );
+    expect(linksBefore).toHaveLength(2);
+
+    const renamed = project.renameCode({
+      codeId: code.id,
+      name: 'Escuta ativa',
+    });
+    const renamedNode = walk(renamed.categories).find(
+      (node) => node.id === code.id,
+    )!;
+    expect(renamedNode.name).toBe('Escuta ativa');
+    expect(renamedNode.validatedCount).toBe(2);
+    expect(project.getCategoryNodeEvidence(code.id).evidence).toHaveLength(2);
+
+    const linksAfter = rows<{ registration_unit_id: string; code_id: string }>(
+      project.filePath,
+      'SELECT registration_unit_id, code_id FROM unit_codes WHERE code_id = ?',
+      code.id,
+    );
+    expect(linksAfter).toEqual(linksBefore);
+
+    const audit = rows<{
+      action_type: string;
+      target_entity_id: string;
+      before_state_json: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT action_type, target_entity_id, before_state_json, after_state_json
+       FROM researcher_decisions_log
+       WHERE action_type = 'renomear'`,
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.target_entity_id).toBe(code.id);
+    expect(JSON.parse(audit[0]!.before_state_json)).toMatchObject({
+      codigo_id: code.id,
+      nome: 'Acolhimento',
+    });
+    expect(JSON.parse(audit[0]!.after_state_json)).toMatchObject({
+      codigo_id: code.id,
+      nome: 'Escuta ativa',
+    });
+
+    expect(() =>
+      project.renameCode({ codeId: code.id, name: '   ' }),
+    ).toThrow(/Informe o novo nome/i);
+
+    const otherCode = walk(project.getCategoryTree().categories).find(
+      (node) => node.kind === 'code' && node.name === 'Continuidade do cuidado',
+    )!;
+    expect(() =>
+      project.renameCode({ codeId: code.id, name: otherCode.name }),
+    ).toThrow(/Já existe um Código com este nome/i);
+  });
+
+  it('funde Códigos em transação única sem duplicar vínculos e audita a decisão', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, (_unit, callIndex) => {
+      if (callIndex === 2) {
+        return {
+          codeName: 'Escuta',
+          categoryName: 'Experiência de cuidado',
+          subcategoryName: 'Recepção',
+        };
+      }
+      return {
+        codeName: 'Acolhimento',
+        categoryName: 'Experiência de cuidado',
+        subcategoryName: 'Recepção',
+      };
+    });
+    acceptAll(project, materialId);
+
+    let tree = project.getCategoryTree();
+    const target = walk(tree.categories).find(
+      (node) => node.kind === 'code' && node.name === 'Acolhimento',
+    )!;
+    const source = walk(tree.categories).find(
+      (node) => node.kind === 'code' && node.name === 'Escuta',
+    )!;
+    expect(source.id).not.toBe(target.id);
+    expect(project.getCategoryNodeEvidence(source.id).evidence).toHaveLength(1);
+    expect(project.getCategoryNodeEvidence(target.id).evidence).toHaveLength(2);
+
+    const sourceLinks = rows<{ registration_unit_id: string }>(
+      project.filePath,
+      'SELECT registration_unit_id FROM unit_codes WHERE code_id = ?',
+      source.id,
+    );
+    expect(sourceLinks).toHaveLength(1);
+
+    tree = project.mergeCodes({
+      sourceCodeId: source.id,
+      targetCodeId: target.id,
+    });
+    expect(walk(tree.categories).some((node) => node.id === source.id)).toBe(
+      false,
+    );
+    expect(project.getCategoryNodeEvidence(target.id).evidence).toHaveLength(3);
+    expect(
+      rows<{ total: number }>(
+        project.filePath,
+        'SELECT COUNT(*) AS total FROM unit_codes WHERE code_id = ?',
+        target.id,
+      )[0]?.total,
+    ).toBe(3);
+    expect(
+      rows<{ total: number }>(
+        project.filePath,
+        'SELECT COUNT(*) AS total FROM codes WHERE id = ?',
+        source.id,
+      )[0]?.total,
+    ).toBe(0);
+    expect(tree.totalValidated).toBe(3);
+
+    const duplicatePairs = rows<{ total: number }>(
+      project.filePath,
+      `SELECT COUNT(*) AS total FROM (
+         SELECT registration_unit_id, code_id, COUNT(*) AS repetitions
+         FROM unit_codes GROUP BY registration_unit_id, code_id
+         HAVING repetitions > 1
+       )`,
+    );
+    expect(duplicatePairs[0]?.total).toBe(0);
+
+    const audit = rows<{
+      action_type: string;
+      target_entity_id: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT action_type, target_entity_id, after_state_json
+       FROM researcher_decisions_log
+       WHERE action_type = 'reagrupar'
+       ORDER BY created_at ASC`,
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.target_entity_id).toBe(target.id);
+    expect(JSON.parse(audit[0]!.after_state_json)).toMatchObject({
+      vinculos_destino: 3,
+      vinculos_movidos: 1,
+    });
+
+    expect(() =>
+      project.mergeCodes({ sourceCodeId: source.id, targetCodeId: target.id }),
+    ).toThrow(/não encontrado/i);
+  });
+
+  it('mantém vínculos intactos quando uma operação é recusada', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    acceptAll(project, materialId);
+
+    const tree = project.getCategoryTree();
+    const code = walk(tree.categories).find((node) => node.kind === 'code')!;
+    const category = tree.categories.find(
+      (entry) => entry.name === 'Experiência de cuidado',
+    )!;
+    const linksBefore = rows<{ registration_unit_id: string; code_id: string }>(
+      project.filePath,
+      'SELECT registration_unit_id, code_id FROM unit_codes ORDER BY registration_unit_id',
+    );
+
+    expect(() =>
+      project.moveCategoryNode({
+        nodeType: 'category',
+        nodeId: code.id,
+        targetCategoryId: category.id,
+      }),
+    ).toThrow(/não encontrada/i);
+
+    expect(() =>
+      project.mergeCodes({ sourceCodeId: code.id, targetCodeId: code.id }),
+    ).toThrow(/dois Códigos diferentes/i);
+
+    const linksAfter = rows<{ registration_unit_id: string; code_id: string }>(
+      project.filePath,
+      'SELECT registration_unit_id, code_id FROM unit_codes ORDER BY registration_unit_id',
+    );
+    expect(linksAfter).toEqual(linksBefore);
+  });
+});

@@ -578,6 +578,235 @@
           </div>
         </section>
 
+        <section
+          id="category-tree-panel"
+          data-testid="category-tree-panel"
+          class="panel category-tree-panel"
+          hidden
+        >
+          <div class="tree-heading">
+            <div>
+              <h2>Árvore de categorias (etapa 6)</h2>
+              <p class="hint">
+                Até dois níveis de Categoria: <strong>Categoria &gt;
+                Subcategoria &gt; Código</strong>. Códigos ainda sem Categoria
+                aparecem em uma lista própria. As contagens usam somente
+                Unidades de Registro validadas.
+              </p>
+            </div>
+            <button
+              id="reload-category-tree"
+              data-testid="reload-category-tree"
+              type="button"
+              class="secondary"
+            >
+              Atualizar árvore
+            </button>
+          </div>
+
+          <p
+            id="category-tree-message"
+            data-testid="category-tree-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+
+          <div class="tree-split">
+            <div class="tree-column">
+              <h3>Estrutura</h3>
+              <p class="hint">
+                Arraste um Código para uma Categoria, Subcategoria ou para “Sem
+                categoria”. Arraste uma Subcategoria para outra Categoria
+                principal. Você também pode selecionar um nó e usar
+                <strong>Mover para…</strong>.
+              </p>
+              <div
+                id="category-tree"
+                data-testid="category-tree"
+                role="tree"
+                aria-label="Árvore de categorias, subcategorias e códigos"
+              ></div>
+              <p id="category-tree-empty" class="hint">
+                Nenhuma Categoria ou Código validado ainda. Aceite ou edite
+                sugestões na fila guiada para formar a árvore.
+              </p>
+              <div
+                id="uncategorized-drop"
+                data-testid="uncategorized-drop"
+                class="tree-uncategorized"
+                hidden
+              >
+                <h4>Códigos sem categoria</h4>
+                <p class="hint">
+                  Solte um Código aqui para deixá-lo sem categoria.
+                </p>
+                <div id="uncategorized-codes" data-testid="uncategorized-codes"></div>
+              </div>
+            </div>
+
+            <aside class="tree-evidence-column">
+              <h3 id="tree-detail-title" data-testid="tree-detail-title">
+                Trechos validados do nó
+              </h3>
+              <div
+                id="tree-actions"
+                data-testid="tree-actions"
+                class="row tree-actions"
+                hidden
+              >
+                <button
+                  id="tree-move"
+                  data-testid="tree-move"
+                  type="button"
+                  class="secondary"
+                >
+                  Mover para…
+                </button>
+                <button
+                  id="tree-rename"
+                  data-testid="tree-rename"
+                  type="button"
+                  class="secondary"
+                  hidden
+                >
+                  Renomear Código…
+                </button>
+                <button
+                  id="tree-merge"
+                  data-testid="tree-merge"
+                  type="button"
+                  class="secondary"
+                  hidden
+                >
+                  Fundir Código…
+                </button>
+              </div>
+              <p
+                id="tree-detail-summary"
+                data-testid="tree-detail-summary"
+                class="hint"
+              ></p>
+              <div id="tree-evidence" data-testid="tree-evidence"></div>
+            </aside>
+          </div>
+        </section>
+
+        <dialog id="move-dialog" data-testid="move-dialog" aria-labelledby="move-dialog-title">
+          <h3 id="move-dialog-title">Mover para…</h3>
+          <p id="move-dialog-hint" class="hint"></p>
+          <div class="field">
+            <label for="move-target">Destino</label>
+            <select id="move-target" data-testid="move-target"></select>
+          </div>
+          <div class="row">
+            <button id="move-confirm" data-testid="move-confirm" type="button">
+              Mover
+            </button>
+            <button
+              id="move-cancel"
+              data-testid="move-cancel"
+              type="button"
+              class="secondary"
+            >
+              Cancelar
+            </button>
+          </div>
+          <p
+            id="move-message"
+            data-testid="move-message"
+            class="message"
+            role="alert"
+            aria-live="polite"
+          ></p>
+        </dialog>
+
+        <dialog
+          id="rename-code-dialog"
+          data-testid="rename-code-dialog"
+          aria-labelledby="rename-code-title"
+        >
+          <h3 id="rename-code-title">Renomear Código</h3>
+          <p class="hint">
+            O novo nome vale para todos os trechos já vinculados a este Código.
+          </p>
+          <div class="field">
+            <label for="rename-code-input">Novo nome do Código</label>
+            <input
+              id="rename-code-input"
+              data-testid="rename-code-input"
+              type="text"
+              autocomplete="off"
+            />
+          </div>
+          <div class="row">
+            <button
+              id="rename-code-confirm"
+              data-testid="rename-code-confirm"
+              type="button"
+            >
+              Renomear
+            </button>
+            <button
+              id="rename-code-cancel"
+              data-testid="rename-code-cancel"
+              type="button"
+              class="secondary"
+            >
+              Cancelar
+            </button>
+          </div>
+          <p
+            id="rename-code-message"
+            data-testid="rename-code-message"
+            class="message"
+            role="alert"
+            aria-live="polite"
+          ></p>
+        </dialog>
+
+        <dialog
+          id="merge-codes-dialog"
+          data-testid="merge-codes-dialog"
+          aria-labelledby="merge-codes-title"
+        >
+          <h3 id="merge-codes-title">Fundir Códigos</h3>
+          <p id="merge-codes-hint" class="hint"></p>
+          <div class="field">
+            <label for="merge-target">Fundir no Código de destino</label>
+            <select id="merge-target" data-testid="merge-target"></select>
+          </div>
+          <p class="notice-inline">
+            Os trechos validados dos dois Códigos passam para o destino em uma
+            única transação, sem duplicar vínculos. O Código de origem é
+            removido e a decisão fica na trilha de auditoria.
+          </p>
+          <div class="row">
+            <button
+              id="merge-codes-confirm"
+              data-testid="merge-codes-confirm"
+              type="button"
+            >
+              Fundir
+            </button>
+            <button
+              id="merge-codes-cancel"
+              data-testid="merge-codes-cancel"
+              type="button"
+              class="secondary"
+            >
+              Cancelar
+            </button>
+          </div>
+          <p
+            id="merge-codes-message"
+            data-testid="merge-codes-message"
+            class="message"
+            role="alert"
+            aria-live="polite"
+          ></p>
+        </dialog>
+
         <section id="context-panel" class="panel" hidden>
           <h2>Dividir em Unidades de Contexto</h2>
           <p id="context-material-label" class="context-material"></p>

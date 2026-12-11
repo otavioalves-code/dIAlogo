@@ -26,4 +26,9 @@ export const IPC_CHANNELS = {
   acceptSuggestion: 'dialogo:accept-suggestion',
   editSuggestion: 'dialogo:edit-suggestion',
   rejectSuggestion: 'dialogo:reject-suggestion',
+  getCategoryTree: 'dialogo:get-category-tree',
+  getCategoryNodeEvidence: 'dialogo:get-category-node-evidence',
+  moveCategoryNode: 'dialogo:move-category-node',
+  renameCode: 'dialogo:rename-code',
+  mergeCodes: 'dialogo:merge-codes',
 } as const;

@@ -27,8 +27,17 @@ import {
   getValidationQueue,
   rejectSuggestion,
 } from './validation';
+import {
+  getCategoryNodeEvidence,
+  getCategoryTree,
+  mergeCodes,
+  moveCategoryNode,
+  renameCode,
+} from './category-tree';
 import type {
   AiClient,
+  CategoryNodeDetailView,
+  CategoryTreeView,
   ContextUnitView,
   CreateProjectRequest,
   EditSuggestionRequest,
@@ -37,9 +46,12 @@ import type {
   GenerationSummary,
   ImportMaterialRequest,
   MaterialSummary,
+  MergeCodesRequest,
+  MoveCategoryNodeRequest,
   PendingGenerationState,
   ProjectDetails,
   QuarantineEntryView,
+  RenameCodeRequest,
   StorageDiagnostics,
   ValidationQueueView,
 } from './types';
@@ -425,6 +437,26 @@ export class DialogoProject {
 
   rejectSuggestion(suggestionId: string): ValidationQueueView {
     return rejectSuggestion(this.db, this.projectId, suggestionId);
+  }
+
+  getCategoryTree(): CategoryTreeView {
+    return getCategoryTree(this.db, this.projectId);
+  }
+
+  getCategoryNodeEvidence(nodeId: string): CategoryNodeDetailView {
+    return getCategoryNodeEvidence(this.db, this.projectId, nodeId);
+  }
+
+  moveCategoryNode(request: MoveCategoryNodeRequest): CategoryTreeView {
+    return moveCategoryNode(this.db, this.projectId, request);
+  }
+
+  renameCode(request: RenameCodeRequest): CategoryTreeView {
+    return renameCode(this.db, this.projectId, request);
+  }
+
+  mergeCodes(request: MergeCodesRequest): CategoryTreeView {
+    return mergeCodes(this.db, this.projectId, request);
   }
 
   getStorageDiagnostics(): StorageDiagnostics {
