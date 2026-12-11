@@ -24,6 +24,9 @@ import type {
   GenerateSuggestionsRequest,
   GenerationProgress,
   ImportMaterialRequest,
+  MergeCodesRequest,
+  MoveCategoryNodeRequest,
+  RenameCodeRequest,
   Result,
   SaveAiSettingsRequest,
   WorkspaceState,
@@ -218,6 +221,28 @@ export function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.rejectSuggestion, (suggestionId: string) =>
     requireProject().rejectSuggestion(suggestionId),
+  );
+
+  handle(IPC_CHANNELS.getCategoryTree, () =>
+    requireProject().getCategoryTree(),
+  );
+
+  handle(IPC_CHANNELS.getCategoryNodeEvidence, (nodeId: string) =>
+    requireProject().getCategoryNodeEvidence(nodeId),
+  );
+
+  handle(
+    IPC_CHANNELS.moveCategoryNode,
+    (request: MoveCategoryNodeRequest) =>
+      requireProject().moveCategoryNode(request),
+  );
+
+  handle(IPC_CHANNELS.renameCode, (request: RenameCodeRequest) =>
+    requireProject().renameCode(request),
+  );
+
+  handle(IPC_CHANNELS.mergeCodes, (request: MergeCodesRequest) =>
+    requireProject().mergeCodes(request),
   );
 }
 

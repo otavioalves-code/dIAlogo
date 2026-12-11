@@ -1580,4 +1580,477 @@ describe('janela Electron ponta a ponta', () => {
       }
     }
   });
+
+  it('mostra a árvore, inspeciona trechos e reorganiza, renomeia e funde Códigos', async () => {
+    const treeDirectory = tempDir('dialogo-e2e-arvore-');
+    const treeUserData = tempDir('dialogo-e2e-arvore-userdata-');
+    const treeProjectFile = newProjectFile(treeDirectory, 'arvore-categorias');
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: treeUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      await page.getByTestId('project-path').fill(treeProjectFile);
+      await page.getByTestId('project-title').fill('Árvore de categorias E2E');
+      await page.getByTestId('project-objective').fill('Objetivo fictício.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.waitForSelector('[data-testid="category-tree-panel"]', {
+        state: 'visible',
+      });
+
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista fictícia');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+      await page.waitForFunction(
+        () =>
+          Array.from(
+            document.querySelectorAll('[data-testid="generation-material"] option'),
+          ).some(
+            (option) => option.textContent?.includes('E01_SINTETICO') === true,
+          ),
+      );
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-arvore');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('1');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+
+      // Unidade 1: aceita Acolhimento em Experiência de cuidado.
+      await page.getByTestId('validation-accept').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-accepted"]')
+            ?.textContent === '1',
+      );
+
+      // Unidade 2: edita para criar um segundo Código dentro de Comunicação > Escuta.
+      await page.getByTestId('validation-next').click();
+      await page.getByTestId('validation-edit').click();
+      await page.getByTestId('validation-edit-code').fill('Escuta ativa');
+      await page
+        .getByTestId('validation-edit-category')
+        .fill('Comunicação');
+      await page.getByTestId('validation-edit-subcategory').fill('Escuta');
+      await page.getByTestId('validation-save-edit').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-edited"]')
+            ?.textContent === '1',
+      );
+
+      // Unidade 3: aceita novamente Acolhimento, que deve ser reaproveitado.
+      await page.getByTestId('validation-next').click();
+      await page.getByTestId('validation-accept').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-accepted"]')
+            ?.textContent === '2',
+      );
+
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-testid="tree-node"][data-node-type="code"]',
+          ).length === 2,
+      );
+
+      const acolhimento = page.locator(
+        '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento"] [data-testid="tree-node-label"]',
+      );
+      expect(await acolhimento.count()).toBe(1);
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('2');
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('2');
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="subcategory"][data-node-name="Escuta"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('1');
+
+      // A barra de ações deve começar escondida até o pesquisador escolher um nó.
+      expect(await page.getByTestId('tree-actions').isVisible()).toBe(false);
+
+      // A mensagem de lista vazia fica fora do contêiner com role="tree".
+      expect(await page.getByTestId('uncategorized-empty').isVisible()).toBe(true);
+      expect(
+        await page.locator('[data-testid="uncategorized-codes"] p').count(),
+      ).toBe(0);
+
+      // Soltar o Código na própria Subcategoria não pode subir o nó para a Categoria.
+      await page.evaluate(() => {
+        const source = document.querySelector<HTMLElement>(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+        );
+        const target = document.querySelector<HTMLElement>(
+          '[data-testid="tree-node"][data-node-type="subcategory"][data-node-name="Escuta"] > .tree-node-row',
+        );
+        if (!source || !target) {
+          throw new Error('Nós do teste de arraste não encontrados');
+        }
+        const data = new DataTransfer();
+        const fire = (node: HTMLElement, type: string): void => {
+          node.dispatchEvent(
+            new DragEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              dataTransfer: data,
+            }),
+          );
+        };
+        fire(source, 'dragstart');
+        fire(target, 'dragover');
+        fire(target, 'drop');
+        fire(source, 'dragend');
+      });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="category-tree-message"]')
+            ?.textContent?.includes('já está no destino escolhido') === true,
+      );
+      await page.waitForTimeout(300);
+      expect(
+        await page.evaluate(() => {
+          const subcategory = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="tree-node"][data-node-type="subcategory"]',
+            ),
+          ).find((node) => node.dataset.nodeName === 'Escuta');
+          const root = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="tree-node"][data-node-type="category"]',
+            ),
+          ).find((node) => node.dataset.nodeName === 'Comunicação');
+          const insideSubcategory =
+            subcategory?.querySelector(
+              '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+            ) !== null;
+          const directCode =
+            root?.querySelector(
+              ':scope > ul.tree-children > li[data-node-type="code"][data-node-name="Escuta ativa"]',
+            ) !== null;
+          return { insideSubcategory, directCode };
+        }),
+      ).toEqual({ insideSubcategory: true, directCode: false });
+
+      // A árvore nunca passa de Categoria > Subcategoria > Código.
+      expect(
+        await page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll(
+              '[data-testid="tree-node"][data-node-type="code"]',
+            ),
+          ).every((code) => code.querySelector('ul.tree-children') === null),
+        ),
+      ).toBe(true);
+
+      // Arrastar um Código que está dentro de uma Subcategoria usa o Código,
+      // não a Subcategoria ancestral, como item movido.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+        )
+        .dragTo(
+          page.locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row',
+          ),
+        );
+      await page.waitForFunction(() => {
+        const root = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="tree-node"][data-node-type="category"]',
+          ),
+        ).find((node) => node.dataset.nodeName === 'Experiência de cuidado');
+        return (
+          root?.querySelector(
+            ':scope > ul.tree-children > li[data-node-type="code"][data-node-name="Escuta ativa"]',
+          ) !== null
+        );
+      });
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('3');
+
+      // Volta o Código para a Subcategoria pelo menu “Mover para…”.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"] [data-testid="tree-node-label"]',
+        )
+        .click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="tree-detail-title"]')
+            ?.textContent === 'Escuta ativa',
+      );
+      await page.getByTestId('tree-move').click();
+      await page
+        .getByTestId('move-target')
+        .selectOption({ label: 'Comunicação > Escuta' });
+      await page.getByTestId('move-confirm').click();
+      await page.waitForFunction(() => {
+        const subcategory = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="tree-node"][data-node-type="subcategory"]',
+          ),
+        ).find((node) => node.dataset.nodeName === 'Escuta');
+        return (
+          subcategory?.querySelector(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+          ) !== null
+        );
+      });
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Experiência de cuidado"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('2');
+
+      await acolhimento.click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="tree-detail-title"]')
+            ?.textContent === 'Acolhimento',
+      );
+      expect(await page.getByTestId('tree-actions').isVisible()).toBe(true);
+      expect(await page.getByTestId('tree-evidence-item').count()).toBe(2);
+      expect(
+        await page.getByTestId('tree-evidence-context').first().textContent(),
+      ).toContain('E01_SINTETICO');
+      expect(
+        await page.getByTestId('tree-evidence-context').first().textContent(),
+      ).toContain('CU-');
+      expect(
+        (await page.getByTestId('tree-evidence-text').first().textContent()) ?? '',
+      ).toContain('“');
+
+      await page.getByTestId('tree-evidence-open').first().click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="category-tree-message"]')
+            ?.textContent?.includes('aberto em CU-') === true,
+      );
+      expect(
+        await page
+          .locator(
+            '[data-testid="validation-context"][data-focus="true"] .validation-highlight',
+          )
+          .count(),
+      ).toBeGreaterThan(0);
+
+      // Renomeia o Código preservando os dois vínculos.
+      await page.getByTestId('tree-rename').click();
+      await page.getByTestId('rename-code-input').fill('Acolhimento acolhedor');
+      await page.getByTestId('rename-code-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"]',
+          ) !== null,
+      );
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('2');
+
+      // Arrasta o Código para a Categoria principal Comunicação.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"]',
+        )
+        .dragTo(
+          page.locator(
+            '[data-testid="tree-node"][data-node-type="category"][data-node-name="Comunicação"] > .tree-node-row',
+          ),
+        );
+      await page.waitForFunction(() => {
+        const category = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="tree-node"][data-node-type="category"]',
+          ),
+        ).find((node) => node.dataset.nodeName === 'Comunicação');
+        return (
+          category?.querySelector(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"]',
+          ) !== null
+        );
+      });
+
+      // Funde Escuta ativa no Código de destino: os três trechos ficam juntos.
+      await page
+        .locator(
+          '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"] [data-testid="tree-node-label"]',
+        )
+        .click();
+      await page.getByTestId('tree-merge').click();
+      await page
+        .getByTestId('merge-target')
+        .selectOption({ label: 'Acolhimento acolhedor' });
+      await page.getByTestId('merge-codes-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Escuta ativa"]',
+          ) === null,
+      );
+      expect(await page.getByTestId('tree-evidence-item').count()).toBe(3);
+      expect(
+        await page
+          .locator(
+            '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"] > .tree-node-row > [data-testid="tree-count"]',
+          )
+          .textContent(),
+      ).toBe('3');
+
+      // Move o Código fundido para “Sem categoria” pelo diálogo “Mover para…”.
+      await page.getByTestId('tree-move').click();
+      await page.getByTestId('move-target').selectOption('');
+      await page.getByTestId('move-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="uncategorized-codes"]')
+            ?.querySelector(
+              '[data-testid="tree-node"][data-node-type="code"][data-node-name="Acolhimento acolhedor"]',
+            ) !== null,
+      );
+      await page
+        .locator(
+          '[data-testid="uncategorized-codes"] [data-testid="tree-node"][data-node-name="Acolhimento acolhedor"] [data-testid="tree-node-label"]',
+        )
+        .click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="tree-detail-title"]')
+            ?.textContent === 'Acolhimento acolhedor',
+      );
+      expect(await page.getByTestId('tree-evidence-item').count()).toBe(3);
+
+      // Reforça o limite de dois níveis também pelo canal IPC da janela.
+      const thirdLevel = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const tree = await api.getCategoryTree();
+        if (!tree.ok) {
+          throw new Error(tree.message);
+        }
+        const visit = (
+          nodes: typeof tree.value.categories,
+        ): typeof tree.value.categories => nodes.flatMap((node) => [node, ...visit(node.children)]);
+        const all = [
+          ...visit(tree.value.categories),
+          ...tree.value.uncategorizedCodes,
+        ];
+        const code = all.find(
+          (node) => node.kind === 'code' && node.name === 'Acolhimento acolhedor',
+        );
+        const subcategory = all.find((node) => node.kind === 'subcategory');
+        if (!code || !subcategory) {
+          throw new Error('Nós esperados não encontrados');
+        }
+        const result = await api.moveCategoryNode({
+          nodeType: 'category',
+          nodeId: subcategory.id,
+          targetCategoryId: code.id,
+        });
+        return { ok: result.ok, message: result.ok ? '' : result.message };
+      });
+      expect(thirdLevel.ok).toBe(false);
+      expect(thirdLevel.message).toMatch(/Categoria não encontrada/i);
+
+      await app.close();
+      app = null;
+
+      const db = openRawDatabase(treeProjectFile);
+      try {
+        const audit = db
+          .prepare(
+            `SELECT action_type FROM researcher_decisions_log
+             WHERE action_type IN ('renomear', 'reagrupar')
+             ORDER BY rowid ASC`,
+          )
+          .all() as Array<{ action_type: string }>;
+        expect(audit.map((row) => row.action_type)).toEqual([
+          'reagrupar',
+          'reagrupar',
+          'renomear',
+          'reagrupar',
+          'reagrupar',
+          'reagrupar',
+        ]);
+
+        const code = db
+          .prepare(
+            `SELECT id, category_id FROM codes WHERE name = 'Acolhimento acolhedor'`,
+          )
+          .get() as { id: string; category_id: string | null } | undefined;
+        expect(code?.category_id).toBeNull();
+        const links = db
+          .prepare('SELECT COUNT(*) AS total FROM unit_codes WHERE code_id = ?')
+          .get(code?.id ?? '') as { total: number };
+        expect(links.total).toBe(3);
+      } finally {
+        db.close();
+      }
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(treeDirectory, { recursive: true, force: true });
+      rmSync(treeUserData, { recursive: true, force: true });
+    }
+  });
 });
