@@ -471,6 +471,352 @@ progress {
   font-size: 12px;
 }
 
+/* Validação: fila guiada em painel dividido (etapa 5b) */
+.validation-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.validation-score {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.score {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 76px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf6;
+}
+
+.score-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.score strong {
+  font-size: 22px;
+  line-height: 1.15;
+  color: var(--accent-strong);
+}
+
+.validation-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.validation-nav {
+  flex-wrap: wrap;
+}
+
+.validation-legend {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf6;
+}
+
+.validation-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.validation-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid rgb(0 0 0 / 20%);
+  flex: 0 0 auto;
+}
+
+.validation-palette-warning {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--notice-line);
+  border-radius: 8px;
+  background: var(--notice);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.validation-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  gap: 16px;
+  margin-top: 16px;
+  align-items: start;
+}
+
+.validation-text-column,
+.validation-card-column {
+  min-width: 0;
+}
+
+.validation-text-column h3,
+.validation-card-column h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.validation-text-column {
+  max-height: 68vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.validation-card-column {
+  position: sticky;
+  top: 12px;
+  max-height: 68vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.validation-unit {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf8;
+  transition: opacity 0.15s ease;
+}
+
+.validation-unit.is-previous {
+  opacity: 0.82;
+}
+
+.validation-unit.is-next {
+  opacity: 0.5;
+}
+
+.validation-unit.is-focus {
+  opacity: 1;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.validation-unit-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.validation-unit-text {
+  white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.validation-highlight {
+  padding: 0 1px;
+  border-radius: 3px;
+  cursor: pointer;
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--highlight-color);
+  background: color-mix(in srgb, var(--highlight-color) 12%, transparent);
+}
+
+.validation-highlight.is-validated {
+  text-decoration-style: solid;
+  background: color-mix(in srgb, var(--highlight-color) 16%, transparent);
+}
+
+.validation-highlight.is-draft {
+  outline: 2px dashed #b45309;
+  outline-offset: 2px;
+  background: color-mix(in srgb, #b45309 16%, transparent);
+}
+
+.validation-highlight:focus-visible {
+  outline: 3px solid #99f6e4;
+  outline-offset: 2px;
+}
+
+.validation-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 1.5em;
+  padding: 0;
+  margin: 0 1px;
+  vertical-align: text-bottom;
+  border: 2px solid #fff;
+  border-radius: 4px;
+  background: var(--highlight-color, #b45309);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.validation-handle::before {
+  content: '⋮';
+}
+
+.validation-handle:hover {
+  background: #7c2d12;
+}
+
+body.dragging-validation-handle {
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.validation-card {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--accent);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.validation-card.status-pendente_ia {
+  border-left-color: #b45309;
+}
+
+.validation-card.status-validada {
+  border-left-color: var(--success);
+}
+
+.validation-card.status-rejeitada {
+  border-left-color: var(--muted);
+  opacity: 0.85;
+}
+
+.validation-card.is-selected {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.validation-card.is-editing {
+  border-left-color: #b45309;
+}
+
+.validation-card h4 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.validation-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.validation-code {
+  font-size: 16px;
+}
+
+.validation-status {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.validation-card.status-validada .validation-status {
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.validation-card.status-rejeitada .validation-status {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.validation-path {
+  margin: 2px 0 8px;
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.validation-quote {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--line);
+  background: #fbfaf6;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.validation-justification {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.validation-card-actions {
+  flex-wrap: wrap;
+}
+
+.validation-card-actions button {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.validation-edit-preview {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--notice-line);
+  border-radius: 8px;
+  background: var(--notice);
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 900px) {
+  .validation-split {
+    grid-template-columns: 1fr;
+  }
+
+  .validation-text-column,
+  .validation-card-column {
+    position: static;
+    max-height: none;
+  }
+}
+
 @media (max-width: 780px) {
   .summary-grid {
     grid-template-columns: 1fr;

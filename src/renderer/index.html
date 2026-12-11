@@ -463,6 +463,121 @@
           </div>
         </section>
 
+        <section
+          id="validation-panel"
+          data-testid="validation-panel"
+          class="panel validation-panel"
+          hidden
+        >
+          <div class="validation-heading">
+            <div>
+              <h2>Validar: fila guiada (etapa 5b)</h2>
+              <p id="validation-material" class="hint"></p>
+              <p class="hint">
+                Nada avança sozinho: use <strong>Concluir e ir para o próximo
+                contexto</strong> depois de decidir os cartões desta Unidade.
+              </p>
+            </div>
+            <div
+              class="validation-score"
+              data-testid="validation-score"
+              role="status"
+              aria-live="polite"
+            >
+              <span class="score">
+                <span class="score-label">aceitas</span>
+                <strong
+                  id="validation-score-accepted"
+                  data-testid="validation-score-accepted"
+                  >0</strong
+                >
+              </span>
+              <span class="score">
+                <span class="score-label">editadas</span>
+                <strong
+                  id="validation-score-edited"
+                  data-testid="validation-score-edited"
+                  >0</strong
+                >
+              </span>
+              <span class="score">
+                <span class="score-label">rejeitadas</span>
+                <strong
+                  id="validation-score-rejected"
+                  data-testid="validation-score-rejected"
+                  >0</strong
+                >
+              </span>
+            </div>
+          </div>
+
+          <div class="validation-topbar">
+            <div>
+              <strong id="validation-step" data-testid="validation-step"
+                >Unidade de Contexto 0 de 0</strong
+              >
+              <span id="validation-focus-summary" class="hint"></span>
+            </div>
+            <div class="row validation-nav">
+              <button
+                id="validation-previous"
+                data-testid="validation-previous"
+                type="button"
+                class="secondary"
+              >
+                Anterior
+              </button>
+              <button
+                id="validation-next"
+                data-testid="validation-next"
+                type="button"
+              >
+                Concluir e ir para o próximo contexto
+              </button>
+            </div>
+          </div>
+
+          <p
+            id="validation-message"
+            data-testid="validation-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+
+          <div
+            id="validation-legend"
+            data-testid="validation-legend"
+            class="validation-legend"
+            aria-label="Legenda de cores por Categoria"
+          ></div>
+          <p
+            id="validation-palette-warning"
+            data-testid="validation-palette-warning"
+            class="validation-palette-warning"
+            role="note"
+            hidden
+          ></p>
+
+          <div class="validation-split">
+            <div class="validation-text-column">
+              <h3>Texto do Material de Pesquisa</h3>
+              <p class="hint">
+                Grifo <strong>tracejado</strong> = pendente; linha
+                <strong>cheia</strong> = validada; <strong>sem grifo</strong> =
+                rejeitada. Clique em um grifo para abrir o cartão correspondente.
+              </p>
+              <div id="validation-units" data-testid="validation-units"></div>
+            </div>
+            <aside class="validation-card-column">
+              <h3 id="validation-cards-title">
+                Cartões da Unidade de Contexto em foco
+              </h3>
+              <div id="validation-cards" data-testid="validation-cards"></div>
+            </aside>
+          </div>
+        </section>
+
         <section id="context-panel" class="panel" hidden>
           <h2>Dividir em Unidades de Contexto</h2>
           <p id="context-material-label" class="context-material"></p>

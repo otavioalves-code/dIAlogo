@@ -21,10 +21,17 @@ import {
   getPendingGeneration,
   listQuarantine,
 } from './ai-generation';
+import {
+  acceptSuggestion,
+  editSuggestion,
+  getValidationQueue,
+  rejectSuggestion,
+} from './validation';
 import type {
   AiClient,
   ContextUnitView,
   CreateProjectRequest,
+  EditSuggestionRequest,
   GenerateSuggestionsRequest,
   GenerationProgress,
   GenerationSummary,
@@ -34,6 +41,7 @@ import type {
   ProjectDetails,
   QuarantineEntryView,
   StorageDiagnostics,
+  ValidationQueueView,
 } from './types';
 
 interface ProjectRow {
@@ -400,6 +408,23 @@ export class DialogoProject {
   listQuarantine(materialId: string): QuarantineEntryView[] {
     this.assertMaterial(materialId);
     return listQuarantine(this.db, this.projectId, materialId);
+  }
+
+  getValidationQueue(materialId: string): ValidationQueueView {
+    this.assertMaterial(materialId);
+    return getValidationQueue(this.db, this.projectId, materialId);
+  }
+
+  acceptSuggestion(suggestionId: string): ValidationQueueView {
+    return acceptSuggestion(this.db, this.projectId, suggestionId);
+  }
+
+  editSuggestion(request: EditSuggestionRequest): ValidationQueueView {
+    return editSuggestion(this.db, this.projectId, request);
+  }
+
+  rejectSuggestion(suggestionId: string): ValidationQueueView {
+    return rejectSuggestion(this.db, this.projectId, suggestionId);
   }
 
   getStorageDiagnostics(): StorageDiagnostics {

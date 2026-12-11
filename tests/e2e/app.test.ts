@@ -21,6 +21,8 @@ let directory = '';
 let projectFile = '';
 let generationProjectFile = '';
 let generationUserData = '';
+let validationProjectFile = '';
+let validationUserData = '';
 let txtPath = '';
 let docxPath = '';
 let fallbackPath = '';
@@ -112,8 +114,10 @@ async function unitTexts(page: Page): Promise<string[]> {
 beforeAll(async () => {
   directory = tempDir('dialogo-e2e-');
   generationUserData = tempDir('dialogo-e2e-userdata-');
+  validationUserData = tempDir('dialogo-e2e-validacao-');
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
   generationProjectFile = newProjectFile(directory, 'pipeline-bardin');
+  validationProjectFile = newProjectFile(directory, 'validacao-guiada');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
   fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
@@ -129,6 +133,7 @@ afterAll(async () => {
   }
   rmSync(directory, { recursive: true, force: true });
   rmSync(generationUserData, { recursive: true, force: true });
+  rmSync(validationUserData, { recursive: true, force: true });
 });
 
 describe('janela Electron ponta a ponta', () => {
@@ -619,9 +624,13 @@ describe('janela Electron ponta a ponta', () => {
     ).toBe(1);
 
     await page.getByTestId('start-validation').click();
-    expect(await page.getByTestId('summary-message').textContent()).toContain(
-      'issue #11',
+    await page.waitForSelector('[data-testid="validation-panel"]', {
+      state: 'visible',
+    });
+    expect(await page.getByTestId('validation-step').textContent()).toBe(
+      'Unidade de Contexto 1 de 2',
     );
+    expect(await page.getByTestId('validation-legend-item').count()).toBe(2);
 
     await page.getByTestId('review-attention').click();
     await page.waitForSelector('[data-testid="quarantine-item"]');
@@ -1108,6 +1117,467 @@ describe('janela Electron ponta a ponta', () => {
         }
       }
       rmSync(keyUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('percorre a fila guiada: aceitar, editar recorte, rejeitar e reabrir pelo grifo', async () => {
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: validationUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      const httpRequests: string[] = [];
+      page.on('request', (request) => {
+        if (/^https?:/i.test(request.url())) {
+          httpRequests.push(request.url());
+        }
+      });
+
+      await page.getByTestId('project-path').fill(validationProjectFile);
+      await page.getByTestId('project-title').fill('Validação guiada E2E');
+      await page.getByTestId('project-objective').fill('Objetivo fictício.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista fictícia');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+      await page.waitForFunction(
+        () =>
+          Array.from(
+            document.querySelectorAll('[data-testid="generation-material"] option'),
+          ).some(
+            (option) => option.textContent?.includes('E01_SINTETICO') === true,
+          ),
+      );
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-validacao');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('http://localhost:11434/v1');
+      // Uma Unidade por chamada: o simulador gera uma sugestão alinhada em cada
+      // um dos três contextos, sem quarentena.
+      await page.getByTestId('ai-batch-size').selectOption('1');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      expect(await page.getByTestId('summary-suggestions').textContent()).toBe('3');
+      expect(await page.getByTestId('summary-quarantine').textContent()).toBe('0');
+
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-context').count()).toBe(3);
+      expect(await page.getByTestId('validation-legend-item').count()).toBe(1);
+      expect(
+        await page.getByTestId('validation-legend').evaluate(
+          (element) => getComputedStyle(element).position,
+        ),
+      ).toBe('sticky');
+      expect(await page.getByTestId('validation-score-accepted').textContent()).toBe(
+        '0',
+      );
+      expect(await page.getByTestId('validation-score-edited').textContent()).toBe(
+        '0',
+      );
+      expect(await page.getByTestId('validation-score-rejected').textContent()).toBe(
+        '0',
+      );
+
+      await page.getByTestId('validation-accept').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-accepted"]')
+            ?.textContent === '1',
+      );
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-card-status').textContent()).toBe(
+        'Validada',
+      );
+      expect(
+        await page
+          .locator(
+            '[data-testid="validation-context"][data-focus="true"] .validation-highlight.is-validated',
+          )
+          .count(),
+      ).toBeGreaterThan(0);
+
+      await page
+        .locator(
+          '[data-testid="validation-context"][data-position="next"] [data-testid="validation-highlight"]',
+        )
+        .first()
+        .click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-message').textContent()).toContain(
+        'Concluir e ir para o próximo contexto',
+      );
+      expect(await page.getByTestId('validation-card-code').textContent()).toBe(
+        'Acolhimento',
+      );
+
+      await page.getByTestId('validation-next').click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 2 de 3',
+      );
+      await page.getByTestId('validation-previous').click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      await page.getByTestId('validation-next').click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 2 de 3',
+      );
+
+      await page.getByTestId('validation-edit').click();
+      await page.getByTestId('validation-edit-code').fill('Escuta ativa');
+      await page
+        .getByTestId('validation-edit-category')
+        .fill('Comunicação');
+      await page.getByTestId('validation-edit-subcategory').fill('Escuta');
+
+      const outOfBoundsSelection = await page.evaluate(() => {
+        const focus = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        const next = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-position="next"]',
+        );
+        const focusText = focus?.querySelector<HTMLElement>('[data-unit-text]');
+        const nextText = next?.querySelector<HTMLElement>('[data-unit-text]');
+        if (!focus || !next || !focusText || !nextText) {
+          throw new Error('Unidades vizinhas não encontradas');
+        }
+        const firstTextNode = (root: HTMLElement): Node | null => {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node && !node.textContent?.trim()) {
+            node = walker.nextNode();
+          }
+          return node;
+        };
+        const startNode = firstTextNode(focusText);
+        const endNode = firstTextNode(nextText);
+        if (!startNode || !endNode || !endNode.textContent) {
+          throw new Error('Texto das Unidades vizinhas não encontrado');
+        }
+        const range = document.createRange();
+        range.setStart(startNode, 0);
+        range.setEnd(endNode, Math.min(4, endNode.textContent.length));
+        const selected = window.getSelection();
+        selected?.removeAllRanges();
+        selected?.addRange(range);
+        focusText.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return { focusEnd: Number(focus.dataset.endOffset) };
+      });
+      expect(Number.isInteger(outOfBoundsSelection.focusEnd)).toBe(true);
+
+      await page.getByTestId('validation-save-edit').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-message"]')
+            ?.textContent?.includes(
+              'ultrapassa os limites da Unidade de Contexto',
+            ) === true,
+      );
+      expect(await page.getByTestId('validation-score-edited').textContent()).toBe(
+        '0',
+      );
+      const unchanged = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const workspace = await api.getWorkspace();
+        if (!workspace.ok) {
+          throw new Error(workspace.message);
+        }
+        const material = workspace.value?.materials.find(
+          (item) => item.externalCode === 'E01_SINTETICO',
+        );
+        if (!material) {
+          throw new Error('Material sintético não encontrado');
+        }
+        const queue = await api.getValidationQueue(material.id);
+        if (!queue.ok) {
+          throw new Error(queue.message);
+        }
+        const suggestion = queue.value.units[1]?.suggestions[0];
+        return {
+          decisionStatus: suggestion?.decisionStatus,
+          reviewStatus: suggestion?.reviewStatus,
+          codeName: suggestion?.codeName,
+        };
+      });
+      expect(unchanged).toEqual({
+        decisionStatus: 'pendente',
+        reviewStatus: 'pendente_ia',
+        codeName: 'Acolhimento',
+      });
+
+      await page.getByTestId('validation-cancel-edit').click();
+      await page.getByTestId('validation-edit').click();
+      await page.getByTestId('validation-edit-code').fill('Escuta ativa');
+      await page
+        .getByTestId('validation-edit-category')
+        .fill('Comunicação');
+      await page.getByTestId('validation-edit-subcategory').fill('Escuta');
+
+      const selection = await page.evaluate(() => {
+        const unit = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        const textSpan = unit?.querySelector<HTMLElement>('[data-unit-text]');
+        if (!unit || !textSpan) {
+          throw new Error('Texto da Unidade em foco não encontrado');
+        }
+        const walker = document.createTreeWalker(textSpan, NodeFilter.SHOW_TEXT);
+        const node = walker.nextNode();
+        if (!node || !node.textContent) {
+          throw new Error('Nó de texto da Unidade não encontrado');
+        }
+        const length = Math.min(8, node.textContent.length);
+        const range = document.createRange();
+        range.setStart(node, 0);
+        range.setEnd(node, length);
+        const selected = window.getSelection();
+        selected?.removeAllRanges();
+        selected?.addRange(range);
+        textSpan.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return {
+          text: node.textContent.slice(0, length),
+          unitStart: Number(textSpan.dataset.start),
+        };
+      });
+      expect(selection.text.length).toBeGreaterThan(0);
+      await page.waitForFunction(
+        (expected) =>
+          document
+            .querySelector('[data-testid="validation-edit-preview"]')
+            ?.textContent?.includes(expected) === true,
+        selection.text,
+      );
+
+      await page.getByTestId('validation-save-edit').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-edited"]')
+            ?.textContent === '1',
+      );
+      expect(await page.getByTestId('validation-card-code').textContent()).toBe(
+        'Escuta ativa',
+      );
+      expect(
+        await page.getByTestId('validation-card-category').textContent(),
+      ).toBe('Comunicação > Escuta');
+      expect(await page.getByTestId('validation-quote').textContent()).toContain(
+        selection.text,
+      );
+
+      await page.getByTestId('validation-next').click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 3 de 3',
+      );
+      await page.getByTestId('validation-reject').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-rejected"]')
+            ?.textContent === '1',
+      );
+      expect(await page.getByTestId('validation-card-status').textContent()).toBe(
+        'Rejeitada',
+      );
+      expect(
+        await page
+          .locator(
+            '[data-testid="validation-context"][data-focus="true"] [data-testid="validation-highlight"]',
+          )
+          .count(),
+      ).toBe(0);
+
+      await page.getByTestId('validation-next').click();
+      expect(await page.getByTestId('validation-message').textContent()).toContain(
+        'fim da fila',
+      );
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 3 de 3',
+      );
+
+      await page
+        .locator(
+          '[data-testid="validation-context"][data-position="previous"] [data-testid="validation-highlight"]',
+        )
+        .last()
+        .click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-step"]')
+            ?.textContent === 'Unidade de Contexto 2 de 3',
+      );
+      expect(
+        await page.locator('[data-testid="validation-card"].is-selected').count(),
+      ).toBe(1);
+      expect(await page.getByTestId('validation-card-code').textContent()).toBe(
+        'Escuta ativa',
+      );
+
+      await page.getByTestId('validation-previous').click();
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-card-status').textContent()).toBe(
+        'Validada',
+      );
+      expect(await page.getByTestId('validation-legend-item').count()).toBe(2);
+      expect(httpRequests).toEqual([]);
+
+      await app.close();
+
+      const db = openRawDatabase(validationProjectFile);
+      try {
+        const material = db
+          .prepare(
+            'SELECT id, content_text FROM research_materials WHERE external_code = ?',
+          )
+          .get('E01_SINTETICO') as
+          | { id: string; content_text: string }
+          | undefined;
+        if (!material) {
+          throw new Error('Material E01_SINTETICO não persistido');
+        }
+
+        const decisions = db
+          .prepare(
+            `SELECT s.decision_status, s.proposed_code_name,
+                    s.proposed_category_name, s.proposed_subcategory_name,
+                    s.proposed_start_offset, s.proposed_end_offset,
+                    s.proposed_verbatim_text,
+                    ru.review_status, ru.start_offset, ru.end_offset,
+                    ru.verbatim_text
+             FROM ai_suggestions s
+             JOIN registration_units ru ON ru.id = s.registration_unit_id
+             JOIN context_units cu ON cu.id = ru.context_unit_id
+             WHERE cu.research_material_id = ?
+             ORDER BY cu.sequence_num ASC`,
+          )
+          .all(material.id) as Array<{
+          decision_status: string;
+          proposed_code_name: string;
+          proposed_category_name: string;
+          proposed_subcategory_name: string;
+          proposed_start_offset: number;
+          proposed_end_offset: number;
+          proposed_verbatim_text: string;
+          review_status: string;
+          start_offset: number;
+          end_offset: number;
+          verbatim_text: string;
+        }>;
+        expect(decisions).toHaveLength(3);
+
+        expect(decisions[0]).toMatchObject({
+          decision_status: 'aceita',
+          review_status: 'validada',
+          proposed_code_name: 'Acolhimento',
+          proposed_category_name: 'Experiência de cuidado',
+        });
+        expect(decisions[2]).toMatchObject({
+          decision_status: 'rejeitada',
+          review_status: 'rejeitada',
+        });
+
+        const edited = decisions[1]!;
+        expect(edited).toMatchObject({
+          decision_status: 'editada',
+          review_status: 'validada',
+          proposed_code_name: 'Escuta ativa',
+          proposed_category_name: 'Comunicação',
+          proposed_subcategory_name: 'Escuta',
+          proposed_verbatim_text: selection.text,
+          verbatim_text: selection.text,
+          start_offset: selection.unitStart,
+          end_offset: selection.unitStart + countCodePoints(selection.text),
+        });
+        expect(edited.proposed_start_offset).toBe(edited.start_offset);
+        expect(edited.proposed_end_offset).toBe(edited.end_offset);
+
+        const links = db
+          .prepare(
+            `SELECT c.name AS code_name, uc.validation_source
+             FROM unit_codes uc JOIN codes c ON c.id = uc.code_id
+             ORDER BY c.name ASC`,
+          )
+          .all() as Array<{ code_name: string; validation_source: string }>;
+        expect(links).toEqual([
+          { code_name: 'Acolhimento', validation_source: 'ia_aceita' },
+          { code_name: 'Escuta ativa', validation_source: 'ia_editada' },
+        ]);
+
+        const categories = db
+          .prepare(
+            `SELECT name, level FROM categories
+             ORDER BY level ASC, name ASC`,
+          )
+          .all() as Array<{ name: string; level: number }>;
+        expect(categories).toEqual(
+          expect.arrayContaining([
+            { name: 'Experiência de cuidado', level: 1 },
+            { name: 'Comunicação', level: 1 },
+            { name: 'Escuta', level: 2 },
+          ]),
+        );
+
+        const audit = db
+          .prepare(
+            `SELECT action_type, before_state_json, after_state_json
+             FROM researcher_decisions_log ORDER BY rowid ASC`,
+          )
+          .all() as Array<{
+          action_type: string;
+          before_state_json: string;
+          after_state_json: string;
+        }>;
+        expect(audit.map((row) => row.action_type)).toEqual([
+          'aceitar_sugestao',
+          'editar_sugestao',
+          'rejeitar_sugestao',
+        ]);
+        expect(JSON.parse(audit[1]!.after_state_json)).toMatchObject({
+          status_decisao: 'editada',
+          recorte: { texto: selection.text },
+          validacao: 'ia_editada',
+        });
+      } finally {
+        db.close();
+      }
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
     }
   });
 });

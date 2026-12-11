@@ -195,6 +195,78 @@ export interface StorageDiagnostics {
   strictTables: string[];
 }
 
+/** Estado de revisão da Unidade de Registro durante a validação. */
+export type ValidationReviewStatus = 'pendente_ia' | 'validada' | 'rejeitada';
+
+/** Decisão registrada em `ai_suggestions`. */
+export type ValidationDecisionStatus =
+  | 'pendente'
+  | 'aceita'
+  | 'editada'
+  | 'rejeitada';
+
+export interface ValidationSuggestionView {
+  suggestionId: string;
+  registrationUnitId: string;
+  contextUnitId: string;
+  /** Posições absolutas no Material de Pesquisa, em pontos de código. */
+  startOffset: number;
+  endOffset: number;
+  verbatimText: string;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+  justificationText: string;
+  reviewStatus: ValidationReviewStatus;
+  reviewStatusLabel: string;
+  decisionStatus: ValidationDecisionStatus;
+  /** Cor fixa da Categoria raiz; o estado é indicado pelo traço, não pela cor. */
+  colorHex: string;
+  colorLabel: string;
+}
+
+export interface ValidationContextUnitView extends ContextUnitView {
+  suggestions: ValidationSuggestionView[];
+  reviewedCount: number;
+  totalCount: number;
+}
+
+export interface ValidationLegendEntry {
+  categoryName: string;
+  colorHex: string;
+  colorLabel: string;
+  suggestionCount: number;
+  uncategorized: boolean;
+}
+
+export interface ValidationCounts {
+  accepted: number;
+  edited: number;
+  rejected: number;
+  pending: number;
+  total: number;
+}
+
+export interface ValidationQueueView {
+  materialId: string;
+  materialExternalCode: string;
+  materialTitle: string;
+  units: ValidationContextUnitView[];
+  legend: ValidationLegendEntry[];
+  paletteOverflow: boolean;
+  counts: ValidationCounts;
+}
+
+export interface EditSuggestionRequest {
+  suggestionId: string;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+  /** Novo recorte absoluto no Material de Pesquisa, em pontos de código. */
+  startOffset: number;
+  endOffset: number;
+}
+
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; message: string };
@@ -235,4 +307,12 @@ export interface DialogoBridge {
   onGenerationProgress(
     callback: (progress: GenerationProgress) => void,
   ): () => void;
+  getValidationQueue(
+    materialId: string,
+  ): Promise<Result<ValidationQueueView>>;
+  acceptSuggestion(suggestionId: string): Promise<Result<ValidationQueueView>>;
+  editSuggestion(
+    request: EditSuggestionRequest,
+  ): Promise<Result<ValidationQueueView>>;
+  rejectSuggestion(suggestionId: string): Promise<Result<ValidationQueueView>>;
 }
