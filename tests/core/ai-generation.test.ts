@@ -238,6 +238,129 @@ describe('geração de sugestões (pipeline Bardin completo)', () => {
     expect(quarantine[0]?.proposedText).toContain('Trecho reformulado');
   });
 
+  it('marca lote concluído no evento correto e avança +1 sem inventar progresso', async () => {
+    const { project, materialId } = await importedProject();
+    const progress: GenerationProgress[] = [];
+
+    await project.generateSuggestions(
+      request(materialId),
+      new SimulatorAiClient(),
+      (item) => progress.push(item),
+    );
+
+    expect(progress[0]).toMatchObject({
+      phase: 'preparing',
+      batchesCompleted: 0,
+      batchCount: 1,
+    });
+    expect(
+      progress
+        .filter((item) => item.phase === 'preparing')
+        .map((item) => item.batchesCompleted),
+    ).toEqual([0]);
+    expect(
+      progress
+        .filter(
+          (item) =>
+            item.phase === 'batch' && !item.message.includes('concluído'),
+        )
+        .map((item) => item.batchesCompleted),
+    ).toEqual([0]);
+    expect(
+      progress
+        .filter((item) => item.phase === 'repair')
+        .map((item) => item.batchesCompleted),
+    ).toEqual([0]);
+    expect(
+      progress
+        .filter((item) => item.phase === 'saving')
+        .map((item) => item.batchesCompleted),
+    ).toEqual([0]);
+    expect(
+      progress
+        .filter(
+          (item) => item.phase === 'batch' && item.message.includes('concluído'),
+        )
+        .map((item) => item.batchesCompleted),
+    ).toEqual([1]);
+    expect(progress.at(-1)).toMatchObject({
+      phase: 'finished',
+      batchesCompleted: 1,
+      suggestionsCount: 2,
+      quarantineCount: 1,
+    });
+  });
+
+  it('candidate_units vazio conta lote processado sem inventar sugestão', async () => {
+    const { project, materialId } = await importedProject();
+    const progress: GenerationProgress[] = [];
+    const { client } = scripted((_input, _call, units) =>
+      extractionResponse(units, []),
+    );
+
+    const summary = await project.generateSuggestions(
+      request(materialId, { batchSize: 1 }),
+      client,
+      (item) => progress.push(item),
+    );
+
+    expect(summary).toMatchObject({
+      batches: 3,
+      contextsAnalyzed: 3,
+      suggestionsCount: 0,
+      quarantineCount: 0,
+    });
+    expect(summary.batches).toBe(3);
+    expect(
+      progress
+        .filter(
+          (item) => item.phase === 'batch' && item.message.includes('concluído'),
+        )
+        .map((item) => item.batchesCompleted),
+    ).toEqual([1, 2, 3]);
+    expect(progress.at(-1)).toMatchObject({
+      phase: 'finished',
+      batchesCompleted: 3,
+      contextsAnalyzed: 3,
+      suggestionsCount: 0,
+      quarantineCount: 0,
+    });
+  });
+
+  it('resposta inválida vai para quarentena sem inflar sugestões', async () => {
+    const { project, materialId } = await importedProject();
+    const progress: GenerationProgress[] = [];
+    const { client } = scripted(() => 'resposta inventada fora do contrato');
+
+    const summary = await project.generateSuggestions(
+      request(materialId, { batchSize: 1 }),
+      client,
+      (item) => progress.push(item),
+    );
+
+    expect(summary).toMatchObject({
+      batches: 3,
+      contextsAnalyzed: 0,
+      suggestionsCount: 0,
+      quarantineCount: 3,
+    });
+    expect(summary.suggestionsCount).toBe(0);
+    expect(summary.quarantineCount).toBe(3);
+    expect(
+      progress
+        .filter(
+          (item) => item.phase === 'batch' && item.message.includes('concluído'),
+        )
+        .map((item) => item.batchesCompleted),
+    ).toEqual([1, 2, 3]);
+    expect(progress.at(-1)).toMatchObject({
+      phase: 'finished',
+      batchesCompleted: 3,
+      suggestionsCount: 0,
+      quarantineCount: 3,
+    });
+  });
+
   it('grava a ocorrência correta quando a citação repetida tem âncoras', async () => {
     const repeatedContent =
       'repete aqui.\nOutra frase sintética.\nrepete aqui.\nE05_SINTETICO\n';

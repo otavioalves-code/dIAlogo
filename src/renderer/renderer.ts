@@ -346,24 +346,45 @@ function settingsRequestFromForm(): SaveAiSettingsRequest {
   };
 }
 
-async function saveSettingsFromForm(showMessage: boolean): Promise<AiSettingsView> {
+async function saveSettingsFromForm(showMessage: boolean): Promise<{
+  settings: AiSettingsView;
+  keyOnlyThisGeneration: boolean;
+}> {
   const request = settingsRequestFromForm();
-  const settings = await unwrap(api.saveAiSettings(request));
   const typedKey = request.apiKey?.trim() ?? '';
-  if (request.rememberApiKey && typedKey) {
+  let effectiveRequest = request;
+  let keyOnlyThisGeneration = false;
+
+  if (
+    request.rememberApiKey &&
+    typedKey &&
+    request.provider !== 'local' &&
+    !simulatorMode
+  ) {
+    const keySettings = await unwrap(api.getAiSettings(request.provider));
+    if (!keySettings.encryptionAvailable) {
+      keyOnlyThisGeneration = true;
+      effectiveRequest = { ...request, rememberApiKey: false };
+    }
+  }
+
+  const settings = await unwrap(api.saveAiSettings(effectiveRequest));
+  if (request.rememberApiKey && typedKey && !keyOnlyThisGeneration) {
     element<HTMLInputElement>('ai-api-key').value = '';
   }
   applyAiSettings(settings);
   if (showMessage) {
     setMessage(
       element('ai-settings-message'),
-      request.rememberApiKey && typedKey
-        ? 'Configuração salva. A chave foi guardada de forma criptografada neste computador.'
-        : 'Configuração salva neste computador.',
+      keyOnlyThisGeneration
+        ? 'Configuração salva neste computador. A chave não foi guardada porque o armazenamento seguro não está disponível; ela pode ser usada apenas em uma geração com a chave digitada.'
+        : request.rememberApiKey && typedKey
+          ? 'Configuração salva. A chave foi guardada de forma criptografada neste computador.'
+          : 'Configuração salva neste computador.',
       'success',
     );
   }
-  return settings;
+  return { settings, keyOnlyThisGeneration };
 }
 
 function handleProviderChange(): void {
@@ -437,7 +458,7 @@ function updateProgress(progress: GenerationProgress): void {
   wrapper.hidden = false;
   const bar = element<HTMLProgressElement>('ai-progress-bar');
   bar.max = Math.max(progress.batchCount, 1);
-  bar.value = Math.min(progress.batchIndex, bar.max);
+  bar.value = progress.batchesCompleted;
   const counts =
     progress.phase === 'preparing'
       ? ''
@@ -517,6 +538,7 @@ async function handleGenerateSuggestions(): Promise<void> {
     phase: 'preparing',
     batchIndex: 0,
     batchCount: 1,
+    batchesCompleted: 0,
     contextsAnalyzed: 0,
     suggestionsCount: 0,
     quarantineCount: 0,
@@ -524,13 +546,13 @@ async function handleGenerateSuggestions(): Promise<void> {
   });
 
   try {
-    await saveSettingsFromForm(false);
+    const { keyOnlyThisGeneration } = await saveSettingsFromForm(false);
     const request: GenerateSuggestionsRequest = {
       materialId,
       provider,
       model: element<HTMLInputElement>('ai-model').value,
       baseUrl: element<HTMLInputElement>('ai-base-url').value,
-      apiKey: remember ? '' : typedKey,
+      apiKey: keyOnlyThisGeneration ? typedKey : remember ? '' : typedKey,
       batchSize: Number(element<HTMLSelectElement>('ai-batch-size').value),
       codebook: codebookFromForm(),
       replacePending,

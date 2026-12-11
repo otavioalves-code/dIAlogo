@@ -779,12 +779,14 @@ export async function generateSuggestions(
   let contextsAnalyzed = 0;
   let suggestionsCount = 0;
   let quarantineCount = 0;
+  let batchesCompleted = 0;
   const seen = new Set<string>();
   const onProgress = options.onProgress;
 
   const progressBase = (): Omit<GenerationProgress, 'phase' | 'message'> => ({
     batchIndex: 0,
     batchCount: batches.length,
+    batchesCompleted,
     contextsAnalyzed,
     suggestionsCount,
     quarantineCount,
@@ -857,6 +859,7 @@ export async function generateSuggestions(
         quarantineCount,
       );
 
+      batchesCompleted = index + 1;
       onProgress?.({
         ...progressBase(),
         phase: 'batch',
@@ -873,10 +876,12 @@ export async function generateSuggestions(
     ).run(runId);
 
     const summary = readSummary(db, projectId, runId);
+    batchesCompleted = batches.length;
     onProgress?.({
       phase: 'finished',
       batchIndex: batches.length,
       batchCount: batches.length,
+      batchesCompleted,
       contextsAnalyzed,
       suggestionsCount,
       quarantineCount,

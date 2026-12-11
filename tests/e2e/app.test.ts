@@ -523,6 +523,25 @@ describe('janela Electron ponta a ponta', () => {
       .getByTestId('ai-base-url')
       .fill('http://localhost:11434/v1');
     await page.getByTestId('ai-batch-size').selectOption('5');
+    await page.evaluate(() => {
+      const scope = window as typeof window & {
+        generationProgressLog?: Array<{
+          phase: string;
+          batchesCompleted: number;
+          batchIndex: number;
+          batchCount: number;
+        }>;
+      };
+      scope.generationProgressLog = [];
+      window.dialogo?.onGenerationProgress((progress) => {
+        scope.generationProgressLog?.push({
+          phase: progress.phase,
+          batchesCompleted: progress.batchesCompleted,
+          batchIndex: progress.batchIndex,
+          batchCount: progress.batchCount,
+        });
+      });
+    });
     await page.getByTestId('generate-suggestions').click();
 
     await page.waitForSelector('[data-testid="generation-summary"]', {
@@ -538,6 +557,66 @@ describe('janela Electron ponta a ponta', () => {
     expect(await page.getByTestId('summary-details').textContent()).toContain(
       '1 lote(s)',
     );
+
+    const progress = await page.evaluate(() => {
+      const scope = window as typeof window & {
+        generationProgressLog?: Array<{
+          phase: string;
+          batchesCompleted: number;
+          batchIndex: number;
+          batchCount: number;
+        }>;
+      };
+      return scope.generationProgressLog ?? [];
+    });
+    expect(progress.every((item) => item.batchCount === 1)).toBe(true);
+    expect(progress.find((item) => item.phase === 'preparing')).toMatchObject({
+      batchesCompleted: 0,
+      batchIndex: 0,
+    });
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 0,
+      ),
+    ).toHaveLength(1); // lote inicial; repair/saving não contam
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 1,
+      ),
+    ).toHaveLength(1); // somente lote concluído; finished não entra aqui
+    expect(
+      progress.filter(
+        (item) => item.phase === 'batch' && item.batchesCompleted === 1,
+      )[0],
+    ).toMatchObject({ batchIndex: 1 });
+    expect(
+      progress.filter((item) => item.phase === 'repair').every(
+        (item) => item.batchesCompleted === 0,
+      ),
+    ).toBe(true);
+    expect(
+      progress.filter((item) => item.phase === 'saving').every(
+        (item) => item.batchesCompleted === 0,
+      ),
+    ).toBe(true);
+    expect(progress.at(-1)).toMatchObject({
+      phase: 'finished',
+      batchesCompleted: 1,
+      batchIndex: 1,
+      batchCount: 1,
+    });
+    expect(progress.filter((item) => item.phase === 'repair').length).toBe(1);
+    const progressBar = page.locator('#ai-progress-bar');
+    expect(
+      await progressBar.evaluate(
+        (element) => (element as HTMLProgressElement).value,
+      ),
+    ).toBe(1);
+    expect(
+      await progressBar.evaluate(
+        (element) => (element as HTMLProgressElement).max,
+      ),
+    ).toBe(1);
 
     await page.getByTestId('start-validation').click();
     expect(await page.getByTestId('summary-message').textContent()).toContain(
@@ -748,6 +827,150 @@ describe('janela Electron ponta a ponta', () => {
       );
     } finally {
       db.close();
+    }
+  });
+
+  it('usa chave só nesta geração quando armazenamento seguro indisponível', async () => {
+    const keyOnlyProjectFile = newProjectFile(directory, 'key-only');
+    const keyOnlyMaterialPath = writeTxt(
+      directory,
+      'key-only-sintetica.txt',
+      'E01_KEYONLY\nRelato totalmente fictício.\n',
+    );
+    const keyOnlyUserData = tempDir('dialogo-key-only-');
+    const { app, page } = await launch({ userDataDir: keyOnlyUserData });
+    const typedKey = 'chave-ficticia-nao-salva';
+    try {
+      await page.getByTestId('project-path').fill(keyOnlyProjectFile);
+      await page.getByTestId('project-title').fill('Chave só nesta geração');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(keyOnlyMaterialPath);
+      await page.getByTestId('material-code').fill('E01_KEYONLY');
+      await page.getByTestId('material-title').fill('Material fictício');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_KEYONLY"]');
+
+      await page.getByTestId('ai-provider').selectOption('openai');
+      await page.getByTestId('ai-model').fill('modelo-key-only');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('https://api.openai.com/v1');
+
+      const materialId = await page.getByTestId('generation-material').inputValue();
+      await app.evaluate(({ ipcMain }) => {
+        const scope = globalThis as typeof globalThis & {
+          keyOnlyCalls?: { save?: unknown; generate?: unknown };
+        };
+        scope.keyOnlyCalls = {};
+
+        // `window.dialogo` é imutável; intercepta os canais no processo principal.
+        ipcMain.removeHandler('dialogo:get-ai-settings');
+        ipcMain.handle('dialogo:get-ai-settings', (_event, provider?: string) => ({
+          ok: true,
+          value: {
+            provider: provider ?? 'openai',
+            model: 'modelo-key-only',
+            baseUrl: 'https://api.openai.com/v1',
+            hasStoredKey: false,
+            simulator: false,
+            encryptionAvailable: false,
+            warning:
+              'Este sistema não oferece armazenamento seguro. A chave digitada será usada apenas nesta geração e não será guardada.',
+          },
+        }));
+        ipcMain.removeHandler('dialogo:save-ai-settings');
+        ipcMain.handle('dialogo:save-ai-settings', (_event, request: unknown) => {
+          scope.keyOnlyCalls!.save = request;
+          const saved = request as {
+            provider: string;
+            model: string;
+            baseUrl: string;
+          };
+          return {
+            ok: true,
+            value: {
+              provider: saved.provider,
+              model: saved.model,
+              baseUrl: saved.baseUrl,
+              hasStoredKey: false,
+              simulator: false,
+              encryptionAvailable: false,
+              warning: '',
+            },
+          };
+        });
+        ipcMain.removeHandler('dialogo:get-pending-generation');
+        ipcMain.handle('dialogo:get-pending-generation', () => ({
+          ok: true,
+          value: { suggestions: 0, quarantine: 0 },
+        }));
+        ipcMain.removeHandler('dialogo:generate-suggestions');
+        ipcMain.handle('dialogo:generate-suggestions', (_event, request: unknown) => {
+          scope.keyOnlyCalls!.generate = request;
+          const generated = request as {
+            materialId: string;
+            provider: string;
+            model: string;
+            batchSize: number;
+          };
+          const now = new Date().toISOString();
+          return {
+            ok: true,
+            value: {
+              runId: 'run-key-only',
+              materialId: generated.materialId,
+              materialExternalCode: 'E01_KEYONLY',
+              materialTitle: 'Material fictício',
+              provider: generated.provider,
+              model: generated.model,
+              batchSize: generated.batchSize,
+              batches: 1,
+              contextsAnalyzed: 1,
+              suggestionsCount: 0,
+              quarantineCount: 0,
+              startedAt: now,
+              finishedAt: now,
+            },
+          };
+        });
+      });
+
+      await page.getByTestId('ai-api-key').fill(typedKey);
+      await page.getByTestId('ai-remember-key').check();
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 5000,
+      });
+
+      const calls = await app.evaluate(() => {
+        const scope = globalThis as typeof globalThis & {
+          keyOnlyCalls?: { save?: unknown; generate?: unknown };
+        };
+        return scope.keyOnlyCalls ?? {};
+      });
+      expect(materialId).not.toBe('');
+      expect(calls.save).toMatchObject({
+        provider: 'openai',
+        rememberApiKey: false,
+      });
+      expect(calls.generate).toMatchObject({
+        provider: 'openai',
+        apiKey: typedKey,
+      });
+      expect(calls.generate).not.toMatchObject({ apiKey: '' });
+      expect(await page.getByTestId('ai-api-key').inputValue()).toBe(typedKey);
+    } finally {
+      try {
+        await app.close();
+      } catch {
+        // O aplicativo já pode ter sido fechado pelo teste.
+      }
+      rmSync(keyOnlyUserData, { recursive: true, force: true });
     }
   });
 

@@ -112,6 +112,8 @@ export interface GenerationProgress {
   phase: GenerationProgressPhase;
   batchIndex: number;
   batchCount: number;
+  /** Lotes já concluídos; só aumenta quando um lote termina. */
+  batchesCompleted: number;
   contextsAnalyzed: number;
   suggestionsCount: number;
   quarantineCount: number;
