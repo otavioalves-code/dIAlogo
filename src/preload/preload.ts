@@ -46,6 +46,13 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.editSuggestion, request),
   rejectSuggestion: (suggestionId) =>
     invoke(IPC_CHANNELS.rejectSuggestion, suggestionId),
+  getCategoryTree: () => invoke(IPC_CHANNELS.getCategoryTree),
+  getCategoryNodeEvidence: (nodeId) =>
+    invoke(IPC_CHANNELS.getCategoryNodeEvidence, nodeId),
+  moveCategoryNode: (request) =>
+    invoke(IPC_CHANNELS.moveCategoryNode, request),
+  renameCode: (request) => invoke(IPC_CHANNELS.renameCode, request),
+  mergeCodes: (request) => invoke(IPC_CHANNELS.mergeCodes, request),
   onGenerationProgress: (callback) => {
     const listener = (
       _event: unknown,

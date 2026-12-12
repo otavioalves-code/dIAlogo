@@ -2,9 +2,10 @@
 
 Aplicativo desktop local de apoio à Análise de Conteúdo segundo Laurence Bardin,
 com protagonismo do pesquisador. O MVP será construído em fatias; esta entrega
-cobre as **etapas 1 a 5b** do fluxo: criar/reabrir projeto, importar Material de
+cobre as **etapas 1 a 6** do fluxo: criar/reabrir projeto, importar Material de
 Pesquisa, revisar a divisão inicial em Unidades de Contexto, gerar sugestões com
-IA, conferir o resumo e validar cada sugestão na fila guiada em painel dividido.
+IA, conferir o resumo, validar cada sugestão na fila guiada em painel dividido e
+reorganizar a árvore de Categorias, Subcategorias e Códigos.
 
 > **Privacidade:** use somente dados fictícios, sintéticos ou anonimizados.
 > O dIAlogo não anonimiza textos automaticamente e não envia dados para
@@ -82,6 +83,17 @@ npm start
     explicação em linguagem simples. **Rejeitar** remove o grifo e não cria
     vínculo com Código. Toda decisão fica na trilha de auditoria do
     `.dialogo.sqlite`.
+12. A **árvore de categorias (etapa 6)** fica sempre visível no projeto e mostra
+    **Categoria > Subcategoria > Código**, com no máximo dois níveis de Categoria.
+    Códigos ainda sem Categoria aparecem em uma lista própria, e as contagens
+    consideram somente Unidades de Registro validadas. Clique em qualquer nó para
+    ver os trechos literais que o sustentam, a Unidade de Contexto de origem e o
+    botão **Abrir no texto**, que reabre o grifo correspondente na leitura.
+    Arraste um Código para outra Categoria, Subcategoria ou para “Sem categoria”,
+    arraste uma Subcategoria para outra Categoria principal, ou use **Mover
+    para…**. **Renomear Código** preserva os vínculos e **Fundir Código** transfere
+    os trechos para o destino em uma única transação, sem duplicar vínculos.
+    Renomeações e movimentações também ficam na trilha de auditoria.
 
 Os quatro provedores usam **Structured Outputs** com o mesmo contrato JSON
 Schema Draft 2020-12 portátil. O texto do material é escapado dentro de tags XML
@@ -180,21 +192,27 @@ tests/
   estado antes/depois; rejeitar remove vínculos e marca `rejeitada`. Os *triggers*
   do SQLite bloqueiam recortes fora da Unidade de Contexto e vínculo com Código
   em Unidade não validada.
+- A árvore de categorias (etapa 6) fica em `src/core/category-tree.ts` e também
+  passa por `DialogoProject`. Ela monta Categoria > Subcategoria > Código,
+  separa Códigos sem categoria, conta apenas Unidades de Registro validadas e
+  fornece os trechos com posições para abrir o grifo. Mover, renomear e fundir
+  usam transações do SQLite; o schema limita as Categorias a dois níveis e a
+  fusão preserva os vínculos sem duplicar pares `(unidade, código)`.
 - As preferências de IA ficam no diretório de dados do aplicativo. A chave é
   criptografada com `safeStorage`; quando o sistema não oferece armazenamento
   seguro, ela pode ser usada apenas naquela geração, sem ser guardada.
 
 ## Escopo atual
 
-Incluído: etapas 1 a 5b (projeto, importação, recortes manuais, geração de
-sugestões com IA, quarentena, resumo da geração e fila guiada de validação com
-persistência) e telas transversais (Bandeja de Atenção completa com comparação
-lado a lado, `Ver no texto`, ajuste manual validado e descarte auditável, além
-da Trilha de Auditoria cronológica).
+Incluído: etapas 1 a 6 (projeto, importação, recortes manuais, geração de
+sugestões com IA, quarentena, resumo da geração, fila guiada de validação com
+persistência, árvore de categorias com inspeção de trechos, movimentação,
+renomeação e fusão de Códigos) e telas transversais (Bandeja de Atenção
+completa com comparação lado a lado, `Ver no texto`, ajuste manual validado e
+descarte auditável, além da Trilha de Auditoria cronológica).
 
 Fora desta entrega: codificação manual direta na fila e gaveta da árvore
-(issue #12), árvore de categorias (issue #14), trava de privacidade e exportação
-(issue #15).
+(issue #12), trava de privacidade e exportação (issue #15).
 
 ## Aceite manual
 
@@ -202,5 +220,7 @@ Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar
 um projeto sintético, importar `.txt` e `.docx`, ajustar recortes, gerar
 sugestões com o simulador (ou um provedor real, se houver chave), conferir o
 resumo 5a e a lista de trechos em atenção, percorrer a fila guiada aceitando,
-editando e rejeitando sugestões, reabrir um cartão pelo grifo e reabrir o arquivo
-`.dialogo.sqlite` para conferir decisões, vínculos e auditoria.
+editando e rejeitando sugestões, reabrir um cartão pelo grifo, abrir a árvore de
+categorias, inspecionar trechos, arrastar ou mover um Código, renomear e fundir
+Códigos e reabrir o arquivo `.dialogo.sqlite` para conferir decisões, vínculos e
+auditoria.

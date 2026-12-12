@@ -4,6 +4,11 @@ import type {
   AiProviderKind,
   AiSettingsView,
   AuditLogEntryView,
+  CategoryEvidenceView,
+  CategoryNodeDetailView,
+  CategoryTreeNodeKind,
+  CategoryTreeNodeView,
+  CategoryTreeView,
   ContextUnitView,
   DialogoBridge,
   EditSuggestionRequest,
@@ -11,7 +16,10 @@ import type {
   GenerationProgress,
   GenerationSummary,
   MaterialSummary,
+  MergeCodesRequest,
+  MoveCategoryNodeRequest,
   QuarantineEntryView,
+  RenameCodeRequest,
   Result,
   SaveAiSettingsRequest,
   ValidationContextUnitView,
@@ -78,6 +86,14 @@ let quarantineIncludeResolved = false;
 let quarantineAdjustDraft: QuarantineAdjustDraft | null = null;
 let quarantineBusy = false;
 let highlightedContextUnitId: string | null = null;
+
+let categoryTree: CategoryTreeView | null = null;
+let selectedTreeNodeId: string | null = null;
+let selectedTreeNodeKind: CategoryTreeNodeKind | null = null;
+let selectedTreeNodeName: string | null = null;
+let treeBusy = false;
+let treeDragPayload: { nodeType: 'code' | 'category'; nodeId: string } | null =
+  null;
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -183,12 +199,15 @@ function applyWorkspace(state: WorkspaceState): void {
   element('replace-pending-wrap').hidden = true;
   element<HTMLInputElement>('replace-pending').checked = false;
   resetValidation();
+  element('category-tree-panel').hidden = false;
+  resetCategoryTree();
   lastMaterials = state.materials;
   populateGenerationMaterials(state.materials, state.materials[0]?.id ?? null);
   void refreshAiSettings();
   void refreshPendingGeneration();
   void refreshQuarantineBadge();
   void refreshNextCode();
+  void refreshCategoryTree();
 }
 
 function renderMaterials(materials: MaterialSummary[]): void {
@@ -1137,6 +1156,7 @@ async function saveQuarantineAdjust(): Promise<void> {
     );
     void refreshQuarantineBadge();
     void refreshPendingGeneration();
+    void refreshCategoryTree();
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
@@ -1168,6 +1188,7 @@ async function discardQuarantineEntry(entry: QuarantineEntryView): Promise<void>
     );
     void refreshQuarantineBadge();
     void refreshPendingGeneration();
+    void refreshCategoryTree();
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
@@ -2017,6 +2038,7 @@ async function acceptValidationSuggestion(suggestionId: string): Promise<void> {
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
+    void refreshCategoryTree();
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -2086,6 +2108,7 @@ async function saveValidationEdit(): Promise<void> {
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
+    void refreshCategoryTree();
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -2597,6 +2620,731 @@ async function splitAtSelection(): Promise<void> {
   );
 }
 
+/* Árvore de categorias (etapa 6) */
+
+function setTreeMessage(
+  text: string,
+  kind: 'info' | 'error' | 'success' | null,
+): void {
+  setMessage(element('category-tree-message'), text, kind);
+}
+
+function resetCategoryTree(): void {
+  categoryTree = null;
+  selectedTreeNodeId = null;
+  selectedTreeNodeKind = null;
+  selectedTreeNodeName = null;
+  treeBusy = false;
+  treeDragPayload = null;
+  element('category-tree').replaceChildren();
+  element('uncategorized-codes').replaceChildren();
+  element('uncategorized-drop').hidden = true;
+  element('category-tree-empty').hidden = false;
+  element('tree-actions').hidden = true;
+  element('tree-rename').hidden = true;
+  element('tree-merge').hidden = true;
+  element('tree-evidence').replaceChildren();
+  element('tree-detail-title').textContent = 'Trechos validados do nó';
+  element('tree-detail-summary').textContent = '';
+  setTreeMessage('', null);
+}
+
+function flattenTree(tree: CategoryTreeView): CategoryTreeNodeView[] {
+  const nodes: CategoryTreeNodeView[] = [];
+  const visit = (node: CategoryTreeNodeView): void => {
+    nodes.push(node);
+    for (const child of node.children) {
+      visit(child);
+    }
+  };
+  tree.categories.forEach(visit);
+  tree.uncategorizedCodes.forEach(visit);
+  return nodes;
+}
+
+function findTreeNode(
+  tree: CategoryTreeView,
+  nodeId: string,
+): CategoryTreeNodeView | null {
+  return flattenTree(tree).find((node) => node.id === nodeId) ?? null;
+}
+
+function applyCategoryTree(tree: CategoryTreeView): void {
+  categoryTree = tree;
+  if (selectedTreeNodeId && !findTreeNode(tree, selectedTreeNodeId)) {
+    selectedTreeNodeId = null;
+    selectedTreeNodeKind = null;
+    selectedTreeNodeName = null;
+  }
+  renderCategoryTree();
+  if (selectedTreeNodeId) {
+    void loadCategoryNodeDetail();
+  } else {
+    renderTreeDetailEmpty();
+  }
+}
+
+async function refreshCategoryTree(showConfirmation = false): Promise<void> {
+  try {
+    const tree = await unwrap(api.getCategoryTree());
+    applyCategoryTree(tree);
+    if (showConfirmation) {
+      setTreeMessage(
+        `Árvore atualizada: ${tree.totalValidated} Unidade(s) de Registro validada(s) no projeto.`,
+        'success',
+      );
+    }
+  } catch (error) {
+    showError(element('category-tree-message'), error);
+  }
+}
+
+function treeCountLabel(count: number): string {
+  return `${count} unidade${count === 1 ? '' : 's'} de registro validada${count === 1 ? '' : 's'}`;
+}
+
+function renderCategoryTree(): void {
+  const container = element('category-tree');
+  container.replaceChildren();
+  const tree = categoryTree;
+  if (!tree) {
+    element('category-tree-empty').hidden = false;
+    element('uncategorized-drop').hidden = true;
+    return;
+  }
+
+  const hasNodes =
+    tree.categories.length > 0 || tree.uncategorizedCodes.length > 0;
+  element('category-tree-empty').hidden = hasNodes;
+
+  if (tree.categories.length > 0) {
+    const list = document.createElement('ul');
+    list.className = 'tree-list';
+    list.setAttribute('role', 'group');
+    for (const category of tree.categories) {
+      list.append(createTreeNode(category));
+    }
+    container.append(list);
+  }
+
+  const hasCodes = flattenTree(tree).some((node) => node.kind === 'code');
+  const uncategorized = element('uncategorized-drop');
+  uncategorized.hidden = !hasCodes;
+  const uncategorizedCodes = element('uncategorized-codes');
+  uncategorizedCodes.replaceChildren();
+  element('uncategorized-empty').hidden = !(
+    hasCodes && tree.uncategorizedCodes.length === 0
+  );
+  if (tree.uncategorizedCodes.length > 0) {
+    const list = document.createElement('ul');
+    list.className = 'tree-list';
+    list.setAttribute('role', 'group');
+    for (const code of tree.uncategorizedCodes) {
+      list.append(createTreeNode(code));
+    }
+    uncategorizedCodes.append(list);
+  }
+}
+
+function createTreeNode(node: CategoryTreeNodeView): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = `tree-node tree-node-${node.kind}`;
+  item.setAttribute('role', 'treeitem');
+  item.setAttribute('data-testid', 'tree-node');
+  item.dataset.nodeId = node.id;
+  item.dataset.nodeType = node.kind;
+  item.dataset.nodeName = node.name;
+  item.dataset.validatedCount = String(node.validatedCount);
+  if (node.children.length > 0) {
+    item.setAttribute('aria-expanded', 'true');
+  }
+  item.setAttribute(
+    'aria-selected',
+    selectedTreeNodeId === node.id ? 'true' : 'false',
+  );
+  if (selectedTreeNodeId === node.id) {
+    item.classList.add('is-selected');
+  }
+
+  const row = document.createElement('div');
+  row.className = 'tree-node-row';
+
+  const label = document.createElement('button');
+  label.type = 'button';
+  label.className = 'tree-node-label';
+  label.setAttribute('data-testid', 'tree-node-label');
+  label.setAttribute(
+    'aria-label',
+    `${node.kind === 'code' ? 'Código' : node.kind === 'subcategory' ? 'Subcategoria' : 'Categoria'} ${node.name}, ${treeCountLabel(node.validatedCount)}`,
+  );
+  const name = document.createElement('span');
+  name.className = 'tree-node-name';
+  name.textContent = node.name;
+  label.append(name);
+  label.addEventListener('click', () => {
+    selectCategoryTreeNode(node);
+  });
+  row.append(label);
+
+  const count = document.createElement('span');
+  count.className = 'tree-count';
+  count.setAttribute('data-testid', 'tree-count');
+  count.textContent = String(node.validatedCount);
+  count.title = treeCountLabel(node.validatedCount);
+  row.append(count);
+
+  item.append(row);
+
+  const draggable = node.kind === 'code' || node.kind === 'subcategory';
+  if (draggable) {
+    item.draggable = true;
+    item.addEventListener('dragstart', (event) => {
+      event.stopPropagation();
+      const payload = {
+        nodeType: node.kind === 'code' ? ('code' as const) : ('category' as const),
+        nodeId: node.id,
+      };
+      treeDragPayload = payload;
+      event.dataTransfer?.setData(
+        'application/x-dialogo-tree-node',
+        JSON.stringify(payload),
+      );
+      event.dataTransfer?.setData('text/plain', `${node.kind}:${node.name}`);
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+      }
+      item.classList.add('is-dragging');
+    });
+    item.addEventListener('dragend', (event) => {
+      event.stopPropagation();
+      treeDragPayload = null;
+      item.classList.remove('is-dragging');
+      document
+        .querySelectorAll('.tree-node.is-drop-target, .tree-uncategorized.is-drop-target')
+        .forEach((target) => target.classList.remove('is-drop-target'));
+    });
+  }
+
+  if (node.kind === 'category' || node.kind === 'subcategory') {
+    item.addEventListener('dragover', (event) => {
+      const payload = treeDragPayload ?? readTreeDragPayload(event);
+      if (!payload || payload.nodeId === node.id) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'move';
+      }
+      item.classList.add('is-drop-target');
+    });
+    item.addEventListener('dragleave', () => {
+      item.classList.remove('is-drop-target');
+    });
+    item.addEventListener('drop', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      item.classList.remove('is-drop-target');
+      const payload = readTreeDragPayload(event) ?? treeDragPayload;
+      if (!payload || payload.nodeId === node.id) {
+        return;
+      }
+      if (node.kind === 'subcategory' && payload.nodeType === 'category') {
+        setTreeMessage(
+          'Uma Subcategoria só pode ser movida para uma Categoria principal.',
+          'error',
+        );
+        return;
+      }
+      void moveTreeNode(payload, node.id);
+    });
+  }
+
+  if (node.children.length > 0) {
+    const children = document.createElement('ul');
+    children.className = 'tree-list tree-children';
+    children.setAttribute('role', 'group');
+    for (const child of node.children) {
+      children.append(createTreeNode(child));
+    }
+    item.append(children);
+  }
+
+  return item;
+}
+
+function readTreeDragPayload(
+  event: DragEvent,
+): { nodeType: 'code' | 'category'; nodeId: string } | null {
+  const raw = event.dataTransfer?.getData('application/x-dialogo-tree-node');
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      nodeType?: unknown;
+      nodeId?: unknown;
+    };
+    if (
+      (parsed.nodeType === 'code' || parsed.nodeType === 'category') &&
+      typeof parsed.nodeId === 'string'
+    ) {
+      return { nodeType: parsed.nodeType, nodeId: parsed.nodeId };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function attachUncategorizedDropHandlers(): void {
+  const zone = element('uncategorized-drop');
+  zone.addEventListener('dragover', (event) => {
+    const payload = treeDragPayload ?? readTreeDragPayload(event);
+    if (!payload || payload.nodeType !== 'code') {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    zone.classList.add('is-drop-target');
+  });
+  zone.addEventListener('dragleave', () => {
+    zone.classList.remove('is-drop-target');
+  });
+  zone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    zone.classList.remove('is-drop-target');
+    const payload = readTreeDragPayload(event) ?? treeDragPayload;
+    if (!payload) {
+      return;
+    }
+    if (payload.nodeType !== 'code') {
+      setTreeMessage(
+        'Somente Códigos podem ficar sem categoria; Subcategorias precisam de uma Categoria principal.',
+        'error',
+      );
+      return;
+    }
+    void moveTreeNode(payload, null);
+  });
+}
+
+function selectCategoryTreeNode(node: CategoryTreeNodeView): void {
+  selectedTreeNodeId = node.id;
+  selectedTreeNodeKind = node.kind;
+  selectedTreeNodeName = node.name;
+  renderCategoryTree();
+  element('tree-detail-title').textContent = node.name;
+  element('tree-detail-summary').textContent = 'Carregando trechos validados…';
+  element('tree-actions').hidden = true;
+  element('tree-evidence').replaceChildren();
+  void loadCategoryNodeDetail();
+}
+
+function renderTreeDetailEmpty(): void {
+  element('tree-detail-title').textContent = 'Trechos validados do nó';
+  element('tree-detail-summary').textContent =
+    'Selecione uma Categoria, Subcategoria ou Código para ver os trechos validados que o sustentam.';
+  element('tree-actions').hidden = true;
+  element('tree-evidence').replaceChildren();
+}
+
+async function loadCategoryNodeDetail(): Promise<void> {
+  const nodeId = selectedTreeNodeId;
+  if (!nodeId) {
+    renderTreeDetailEmpty();
+    return;
+  }
+  try {
+    const detail = await unwrap(api.getCategoryNodeEvidence(nodeId));
+    if (selectedTreeNodeId !== nodeId) {
+      return;
+    }
+    renderTreeDetail(detail);
+  } catch (error) {
+    showError(element('category-tree-message'), error);
+  }
+}
+
+function renderTreeDetail(detail: CategoryNodeDetailView): void {
+  selectedTreeNodeKind = detail.kind;
+  selectedTreeNodeName = detail.name;
+  element('tree-detail-title').textContent = detail.name;
+  element('tree-detail-summary').textContent =
+    `${treeCountLabel(detail.validatedCount)} ${detail.validatedCount === 1 ? 'sustenta' : 'sustentam'} este nó.`;  element('tree-actions').hidden = false;
+  element('tree-move').hidden = detail.kind === 'category';
+  element('tree-rename').hidden = detail.kind !== 'code';
+  element('tree-merge').hidden = detail.kind !== 'code';
+
+  const container = element('tree-evidence');
+  container.replaceChildren();
+  if (detail.evidence.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent =
+      'Nenhum trecho validado sustenta este nó ainda. Aceite ou edite sugestões para criar vínculos.';
+    container.append(empty);
+    return;
+  }
+
+  for (const evidence of detail.evidence) {
+    container.append(createTreeEvidenceItem(evidence));
+  }
+}
+
+function createTreeEvidenceItem(evidence: CategoryEvidenceView): HTMLElement {
+  const item = document.createElement('article');
+  item.className = 'tree-evidence-item';
+  item.setAttribute('data-testid', 'tree-evidence-item');
+  item.dataset.registrationUnitId = evidence.registrationUnitId;
+
+  const quote = document.createElement('blockquote');
+  quote.className = 'tree-evidence-text';
+  quote.setAttribute('data-testid', 'tree-evidence-text');
+  quote.textContent = `“${evidence.verbatimText}”`;
+  item.append(quote);
+
+  const meta = document.createElement('p');
+  meta.className = 'tree-evidence-meta';
+  meta.setAttribute('data-testid', 'tree-evidence-context');
+  meta.textContent =
+    `${evidence.materialExternalCode} · ${evidence.contextUnitDisplayId} · Código: ${evidence.codeName}`;
+  item.append(meta);
+
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Ver Unidade de Contexto completa';
+  const context = document.createElement('p');
+  context.className = 'tree-evidence-context-text';
+  context.setAttribute('data-testid', 'tree-evidence-context-text');
+  context.textContent = evidence.contextUnitExcerpt;
+  details.append(summary, context);
+  item.append(details);
+
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'secondary';
+  open.setAttribute('data-testid', 'tree-evidence-open');
+  open.textContent = 'Abrir no texto';
+  open.setAttribute(
+    'aria-label',
+    `Abrir no texto o trecho validado em ${evidence.contextUnitDisplayId} do material ${evidence.materialExternalCode}`,
+  );
+  open.addEventListener('click', () => {
+    void openEvidenceInText(evidence);
+  });
+  item.append(open);
+
+  return item;
+}
+
+async function openEvidenceInText(evidence: CategoryEvidenceView): Promise<void> {
+  try {
+    const queue =
+      validationQueue && validationQueue.materialId === evidence.materialId
+        ? validationQueue
+        : await unwrap(api.getValidationQueue(evidence.materialId));
+    const unit = queue.units.find(
+      (candidate) => candidate.id === evidence.contextUnitId,
+    );
+    if (!unit) {
+      setTreeMessage(
+        `A Unidade de Contexto ${evidence.contextUnitDisplayId} não está na fila de validação deste material. Reabra a validação para conferir o texto.`,
+        'error',
+      );
+      return;
+    }
+    validationQueue = queue;
+    validationFocusUnitId = unit.id;
+    validationSelectedSuggestionId =
+      unit.suggestions.find(
+        (suggestion) =>
+          suggestion.registrationUnitId === evidence.registrationUnitId,
+      )?.suggestionId ?? null;
+    validationEditDraft = null;
+    validationLastFocusUnitId = null;
+    renderValidation();
+    element('validation-panel').hidden = false;
+    element('validation-panel').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    requestAnimationFrame(() => {
+      const suggestionId = validationSelectedSuggestionId;
+      const highlight = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-testid="validation-highlight"]',
+        ),
+      ).find((node) => node.dataset.suggestionId === suggestionId);
+      (highlight ??
+        document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        ))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    setTreeMessage(
+      `Material ${evidence.materialExternalCode} aberto em ${evidence.contextUnitDisplayId} com o trecho grifado.`,
+      'success',
+    );
+  } catch (error) {
+    showError(element('category-tree-message'), error);
+  }
+}
+
+async function moveTreeNode(
+  payload: { nodeType: 'code' | 'category'; nodeId: string },
+  targetCategoryId: string | null,
+): Promise<boolean> {
+  if (treeBusy) {
+    return false;
+  }
+  const currentNode = categoryTree
+    ? findTreeNode(categoryTree, payload.nodeId)
+    : null;
+  const currentParent =
+    payload.nodeType === 'code'
+      ? (currentNode?.categoryId ?? null)
+      : (currentNode?.parentId ?? null);
+  if (currentNode && currentParent === targetCategoryId) {
+    setTreeMessage('Este nó já está no destino escolhido.', 'info');
+    return true;
+  }
+  treeBusy = true;
+  try {
+    const request: MoveCategoryNodeRequest = {
+      nodeType: payload.nodeType,
+      nodeId: payload.nodeId,
+      targetCategoryId,
+    };
+    const tree = await unwrap(api.moveCategoryNode(request));
+    applyCategoryTree(tree);
+    setTreeMessage(
+      targetCategoryId
+        ? 'Nó movido. A árvore continua com no máximo dois níveis de Categoria.'
+        : 'Código movido para “Sem categoria”. Todos os trechos validados foram preservados.',
+      'success',
+    );
+    return true;
+  } catch (error) {
+    showError(element('category-tree-message'), error);
+    return false;
+  } finally {
+    treeBusy = false;
+  }
+}
+
+function openMoveDialog(): void {
+  const nodeId = selectedTreeNodeId;
+  const kind = selectedTreeNodeKind;
+  const tree = categoryTree;
+  if (!nodeId || !kind || !tree) {
+    return;
+  }
+  if (kind === 'category') {
+    setTreeMessage(
+      'Categorias principais não podem ser movidas para dentro de outra Categoria.',
+      'error',
+    );
+    return;
+  }
+  const select = element<HTMLSelectElement>('move-target');
+  select.replaceChildren();
+  setMessage(element('move-message'), '', null);
+  const hint = element('move-dialog-hint');
+
+  if (kind === 'code') {
+    hint.textContent =
+      `Mover o Código “${selectedTreeNodeName ?? ''}” para uma Categoria, Subcategoria ou deixar sem categoria.`;
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'Sem categoria';
+    select.append(none);
+    for (const root of tree.categories) {
+      const rootOption = document.createElement('option');
+      rootOption.value = root.id;
+      rootOption.textContent = root.name;
+      select.append(rootOption);
+      for (const subcategory of root.children.filter(
+        (child) => child.kind === 'subcategory',
+      )) {
+        const subOption = document.createElement('option');
+        subOption.value = subcategory.id;
+        subOption.textContent = `${root.name} > ${subcategory.name}`;
+        select.append(subOption);
+      }
+    }
+    const current =
+      findTreeNode(tree, nodeId)?.categoryId ?? null;
+    select.value = current ?? '';
+  } else {
+    hint.textContent =
+      `Mover a Subcategoria “${selectedTreeNodeName ?? ''}” para outra Categoria principal.`;
+    for (const root of tree.categories) {
+      const option = document.createElement('option');
+      option.value = root.id;
+      option.textContent = root.name;
+      select.append(option);
+    }
+    select.value = findTreeNode(tree, nodeId)?.parentId ?? '';
+  }
+
+  if (select.options.length === 0) {
+    setTreeMessage(
+      kind === 'code'
+        ? 'Crie uma Categoria principal antes de mover este Código; você também pode deixá-lo sem categoria.'
+        : 'Crie outra Categoria principal antes de mover esta Subcategoria.',
+      'error',
+    );
+    return;
+  }
+  element<HTMLDialogElement>('move-dialog').showModal();
+}
+
+async function confirmMove(): Promise<void> {
+  const nodeId = selectedTreeNodeId;
+  const kind = selectedTreeNodeKind;
+  if (!nodeId || (kind !== 'code' && kind !== 'subcategory')) {
+    return;
+  }
+  const target = element<HTMLSelectElement>('move-target').value || null;
+  if (kind === 'subcategory' && !target) {
+    setMessage(
+      element('move-message'),
+      'Escolha uma Categoria principal para receber a Subcategoria.',
+      'error',
+    );
+    return;
+  }
+  element<HTMLButtonElement>('move-confirm').disabled = true;
+  try {
+    const moved = await moveTreeNode(
+      {
+        nodeType: kind === 'code' ? 'code' : 'category',
+        nodeId,
+      },
+      target,
+    );
+    if (moved) {
+      element<HTMLDialogElement>('move-dialog').close();
+    } else {
+      const reason =
+        element('category-tree-message').textContent?.trim() ??
+        'Não foi possível mover o nó.';
+      setMessage(element('move-message'), reason, 'error');
+    }
+  } finally {
+    element<HTMLButtonElement>('move-confirm').disabled = false;
+  }
+}
+
+function openRenameDialog(): void {
+  if (selectedTreeNodeKind !== 'code' || !selectedTreeNodeId) {
+    return;
+  }
+  const input = element<HTMLInputElement>('rename-code-input');
+  input.value = selectedTreeNodeName ?? '';
+  setMessage(element('rename-code-message'), '', null);
+  element<HTMLDialogElement>('rename-code-dialog').showModal();
+  input.focus();
+}
+
+async function confirmRenameCode(): Promise<void> {
+  const codeId = selectedTreeNodeId;
+  if (!codeId || selectedTreeNodeKind !== 'code') {
+    return;
+  }
+  const request: RenameCodeRequest = {
+    codeId,
+    name: element<HTMLInputElement>('rename-code-input').value,
+  };
+  const button = element<HTMLButtonElement>('rename-code-confirm');
+  button.disabled = true;
+  try {
+    const tree = await unwrap(api.renameCode(request));
+    element<HTMLDialogElement>('rename-code-dialog').close();
+    applyCategoryTree(tree);
+    setTreeMessage(
+      'Código renomeado. Os trechos validados e a trilha de auditoria foram preservados.',
+      'success',
+    );
+  } catch (error) {
+    showError(element('rename-code-message'), error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openMergeDialog(): void {
+  const nodeId = selectedTreeNodeId;
+  const tree = categoryTree;
+  if (selectedTreeNodeKind !== 'code' || !nodeId || !tree) {
+    return;
+  }
+  const select = element<HTMLSelectElement>('merge-target');
+  select.replaceChildren();
+  setMessage(element('merge-codes-message'), '', null);
+  const others = flattenTree(tree).filter(
+    (node) => node.kind === 'code' && node.id !== nodeId,
+  );
+  for (const code of others) {
+    const option = document.createElement('option');
+    option.value = code.id;
+    option.textContent = code.name;
+    select.append(option);
+  }
+  element('merge-codes-hint').textContent =
+    `Fundir o Código “${selectedTreeNodeName ?? ''}” em outro Código. O Código de origem será removido depois de transferir os vínculos.`;
+  if (others.length === 0) {
+    setTreeMessage(
+      'É preciso ter pelo menos dois Códigos para fundir. Crie ou edite outro Código primeiro.',
+      'error',
+    );
+    return;
+  }
+  element<HTMLDialogElement>('merge-codes-dialog').showModal();
+}
+
+async function confirmMergeCodes(): Promise<void> {
+  const sourceCodeId = selectedTreeNodeId;
+  if (!sourceCodeId || selectedTreeNodeKind !== 'code') {
+    return;
+  }
+  const targetCodeId = element<HTMLSelectElement>('merge-target').value;
+  if (!targetCodeId || targetCodeId === sourceCodeId) {
+    setMessage(
+      element('merge-codes-message'),
+      'Escolha um Código de destino diferente do Código de origem.',
+      'error',
+    );
+    return;
+  }
+  const targetName =
+    element<HTMLSelectElement>('merge-target').selectedOptions[0]?.textContent ??
+    '';
+  const request: MergeCodesRequest = { sourceCodeId, targetCodeId };
+  const button = element<HTMLButtonElement>('merge-codes-confirm');
+  button.disabled = true;
+  try {
+    const tree = await unwrap(api.mergeCodes(request));
+    element<HTMLDialogElement>('merge-codes-dialog').close();
+    selectedTreeNodeId = targetCodeId;
+    selectedTreeNodeKind = 'code';
+    selectedTreeNodeName = targetName;
+    applyCategoryTree(tree);
+    setTreeMessage(
+      'Códigos fundidos em uma transação única. Os trechos validados foram preservados sem duplicar vínculos.',
+      'success',
+    );
+  } catch (error) {
+    showError(element('merge-codes-message'), error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function handleCreateProject(): Promise<void> {
   setMessage(element('welcome-message'), '', null);
   try {
@@ -2767,6 +3515,32 @@ function wireEvents(): void {
   });
   element('validation-units').addEventListener('mouseup', () => {
     handleValidationSelection();
+  });
+
+  element('reload-category-tree').addEventListener('click', () => {
+    void refreshCategoryTree(true);
+  });
+  attachUncategorizedDropHandlers();
+  element('tree-move').addEventListener('click', openMoveDialog);
+  element('tree-rename').addEventListener('click', openRenameDialog);
+  element('tree-merge').addEventListener('click', openMergeDialog);
+  element('move-confirm').addEventListener('click', () => {
+    void confirmMove();
+  });
+  element('move-cancel').addEventListener('click', () => {
+    element<HTMLDialogElement>('move-dialog').close();
+  });
+  element('rename-code-confirm').addEventListener('click', () => {
+    void confirmRenameCode();
+  });
+  element('rename-code-cancel').addEventListener('click', () => {
+    element<HTMLDialogElement>('rename-code-dialog').close();
+  });
+  element('merge-codes-confirm').addEventListener('click', () => {
+    void confirmMergeCodes();
+  });
+  element('merge-codes-cancel').addEventListener('click', () => {
+    element<HTMLDialogElement>('merge-codes-dialog').close();
   });
 
   document.addEventListener('selectionchange', updateSelectionState);

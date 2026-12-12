@@ -317,6 +317,72 @@ export interface EditSuggestionRequest {
   endOffset: number;
 }
 
+export type CategoryTreeNodeKind = 'category' | 'subcategory' | 'code';
+
+/** Nó da árvore de categorias, sempre com no máximo dois níveis de Categoria. */
+export interface CategoryTreeNodeView {
+  id: string;
+  kind: CategoryTreeNodeKind;
+  name: string;
+  /** Categoria pai (para Subcategoria) ou Categoria/Subcategoria do Código. */
+  parentId: string | null;
+  /** Categoria ou Subcategoria onde o Código está diretamente vinculado. */
+  categoryId: string | null;
+  colorHex: string;
+  /** Quantidade de Unidades de Registro validadas que sustentam este nó. */
+  validatedCount: number;
+  children: CategoryTreeNodeView[];
+}
+
+export interface CategoryTreeView {
+  categories: CategoryTreeNodeView[];
+  uncategorizedCodes: CategoryTreeNodeView[];
+  /** Unidades de Registro validadas distintas em todo o projeto. */
+  totalValidated: number;
+}
+
+export interface CategoryEvidenceView {
+  registrationUnitId: string;
+  codeId: string;
+  codeName: string;
+  materialId: string;
+  materialExternalCode: string;
+  materialTitle: string;
+  contextUnitId: string;
+  contextUnitDisplayId: string;
+  contextUnitExcerpt: string;
+  speakerTurnNote: string;
+  startOffset: number;
+  endOffset: number;
+  verbatimText: string;
+  validatedAt: string;
+}
+
+export interface CategoryNodeDetailView {
+  nodeId: string;
+  kind: CategoryTreeNodeKind;
+  name: string;
+  validatedCount: number;
+  evidence: CategoryEvidenceView[];
+}
+
+export interface MoveCategoryNodeRequest {
+  nodeType: 'code' | 'category';
+  nodeId: string;
+  /** `null` deixa um Código sem categoria; Subcategorias só aceitam Categoria raiz. */
+  targetCategoryId: string | null;
+}
+
+export interface RenameCodeRequest {
+  codeId: string;
+  name: string;
+}
+
+export interface MergeCodesRequest {
+  sourceCodeId: string;
+  targetCodeId: string;
+}
+
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; message: string };
@@ -373,4 +439,13 @@ export interface DialogoBridge {
     request: EditSuggestionRequest,
   ): Promise<Result<ValidationQueueView>>;
   rejectSuggestion(suggestionId: string): Promise<Result<ValidationQueueView>>;
+  getCategoryTree(): Promise<Result<CategoryTreeView>>;
+  getCategoryNodeEvidence(
+    nodeId: string,
+  ): Promise<Result<CategoryNodeDetailView>>;
+  moveCategoryNode(
+    request: MoveCategoryNodeRequest,
+  ): Promise<Result<CategoryTreeView>>;
+  renameCode(request: RenameCodeRequest): Promise<Result<CategoryTreeView>>;
+  mergeCodes(request: MergeCodesRequest): Promise<Result<CategoryTreeView>>;
 }
