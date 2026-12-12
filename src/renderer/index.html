@@ -19,6 +19,36 @@
           Análise de Conteúdo com protagonismo do pesquisador
         </p>
       </div>
+      <nav
+        id="transversal-nav"
+        data-testid="transversal-nav"
+        class="transversal-nav"
+        aria-label="Telas transversais"
+        hidden
+      >
+        <button
+          id="open-quarantine-tray"
+          data-testid="open-quarantine-tray"
+          type="button"
+          class="secondary"
+        >
+          Bandeja de Atenção
+          <span
+            id="quarantine-badge"
+            data-testid="quarantine-badge"
+            class="nav-badge"
+            >0</span
+          >
+        </button>
+        <button
+          id="open-audit-trail"
+          data-testid="open-audit-trail"
+          type="button"
+          class="secondary"
+        >
+          Trilha de Auditoria
+        </button>
+      </nav>
       <div id="project-chip" class="project-chip" hidden>
         <span id="project-title-chip"></span>
         <span id="project-path-chip" class="project-path"></span>
@@ -119,6 +149,113 @@
           <p class="file-line">
             Arquivo local: <code id="summary-path"></code>
           </p>
+        </section>
+
+        <section
+          id="quarantine-panel"
+          data-testid="quarantine-panel"
+          class="panel transversal-panel"
+          hidden
+        >
+          <div class="transversal-header">
+            <div>
+              <h2>Bandeja de Atenção (quarentena)</h2>
+              <p class="hint">
+                Sugestões da IA retidas pela verificação local. Compare lado a
+                lado o que a IA escreveu com o texto real da Unidade de
+                Contexto. Itens pendentes ou descartados nunca viram grifos no
+                texto nem entram na árvore de categorias.
+              </p>
+            </div>
+            <div class="row transversal-actions">
+              <button
+                id="quarantine-filter-pending"
+                data-testid="quarantine-filter-pending"
+                type="button"
+                class="secondary"
+                aria-pressed="true"
+              >
+                Pendentes
+              </button>
+              <button
+                id="quarantine-filter-all"
+                data-testid="quarantine-filter-all"
+                type="button"
+                class="secondary"
+                aria-pressed="false"
+              >
+                Todos (com histórico)
+              </button>
+              <button
+                id="quarantine-close"
+                data-testid="quarantine-close"
+                type="button"
+                class="secondary"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+          <p
+            id="quarantine-message"
+            data-testid="quarantine-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <div
+            id="quarantine-list"
+            data-testid="quarantine-list"
+            class="quarantine-cards"
+          ></div>
+        </section>
+
+        <section
+          id="audit-panel"
+          data-testid="audit-panel"
+          class="panel transversal-panel"
+          hidden
+        >
+          <div class="transversal-header">
+            <div>
+              <h2>Trilha de Auditoria</h2>
+              <p class="hint">
+                Linha cronológica completa das suas decisões registradas no
+                arquivo <code>.dialogo.sqlite</code> (fila guiada, codificação
+                manual e Bandeja de Atenção).
+              </p>
+            </div>
+            <div class="row transversal-actions">
+              <button
+                id="audit-refresh"
+                data-testid="audit-refresh"
+                type="button"
+                class="secondary"
+              >
+                Atualizar
+              </button>
+              <button
+                id="audit-close"
+                data-testid="audit-close"
+                type="button"
+                class="secondary"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+          <p
+            id="audit-message"
+            data-testid="audit-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <ol
+            id="audit-list"
+            data-testid="audit-list"
+            class="audit-list"
+          ></ol>
         </section>
 
         <section
@@ -452,15 +589,6 @@
             role="status"
             aria-live="polite"
           ></p>
-
-          <div id="quarantine-box" data-testid="quarantine-box" hidden>
-            <h3>Trechos em atenção</h3>
-            <p class="hint">
-              Lista compacta e somente leitura. A Bandeja de Atenção completa,
-              com comparação lado a lado, virá na issue #13.
-            </p>
-            <ul id="quarantine-list" data-testid="quarantine-list"></ul>
-          </div>
         </section>
 
         <section

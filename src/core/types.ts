@@ -141,15 +141,65 @@ export interface PendingGenerationState {
   quarantine: number;
 }
 
+export type QuarantineOutcome = 'pendente' | 'ajustada' | 'descartada';
+
 export interface QuarantineEntryView {
   id: string;
+  materialId: string;
+  materialExternalCode: string;
+  materialTitle: string;
   contextUnitId: string;
   displayId: string;
+  contextUnitStartOffset: number;
+  contextUnitEndOffset: number;
   proposedText: string;
   originalText: string;
+  proposedCodeName: string;
+  proposedCategoryName: string;
+  proposedSubcategoryName: string;
   reason: string;
   reasonLabel: string;
   generatedAt: string;
+  outcome: QuarantineOutcome;
+  resolvedAt: string | null;
+}
+
+export interface ListQuarantineOptions {
+  materialId?: string;
+  includeResolved?: boolean;
+}
+
+export interface AdjustQuarantineRequest {
+  quarantineId: string;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+  /** Posições absolutas no Material de Pesquisa, em pontos de código. */
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface AdjustQuarantineResult {
+  quarantineId: string;
+  registrationUnitId: string;
+  codeId: string;
+  verbatimText: string;
+  outcome: QuarantineOutcome;
+}
+
+export interface AuditLogEntryView {
+  id: string;
+  createdAt: string;
+  targetEntityType: string;
+  targetEntityTypeLabel: string;
+  targetEntityId: string;
+  actionType: string;
+  actionLabel: string;
+  summary: string;
+  beforeSummary: string;
+  afterSummary: string;
+  beforeStateJson: string;
+  afterStateJson: string;
 }
 
 /** Candidato exatamente como o contrato JSON Schema exige (sem offsets). */
@@ -367,8 +417,16 @@ export interface DialogoBridge {
     request: GenerateSuggestionsRequest,
   ): Promise<Result<GenerationSummary>>;
   listQuarantine(
-    materialId: string,
+    materialId?: string,
+    includeResolved?: boolean,
   ): Promise<Result<QuarantineEntryView[]>>;
+  adjustQuarantine(
+    request: AdjustQuarantineRequest,
+  ): Promise<Result<AdjustQuarantineResult>>;
+  discardQuarantine(
+    quarantineId: string,
+  ): Promise<Result<QuarantineEntryView>>;
+  listAuditTrail(): Promise<Result<AuditLogEntryView[]>>;
   /** Assina o progresso real dos lotes; devolve a função para cancelar. */
   onGenerationProgress(
     callback: (progress: GenerationProgress) => void,

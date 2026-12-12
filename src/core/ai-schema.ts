@@ -305,6 +305,10 @@ export const QUARANTINE_REASON_LABELS: Record<string, string> = {
     'Paráfrase ou trecho não localizado literalmente no texto original.',
   QUARANTINED_AMBIGUOUS:
     'Trecho ambíguo: aparece mais de uma vez e não foi possível decidir qual ocorrência usar.',
+  OUT_OF_BOUNDS:
+    'Trecho fora dos limites da Unidade de Contexto.',
+  CROSSES_CONTEXT_UNITS:
+    'Trecho atravessa duas Unidades de Contexto diferentes.',
   INVALID_RESPONSE: 'Resposta inválida da IA mesmo após uma tentativa de reparo.',
   CONTEXT_UNIT_NOT_IN_BATCH:
     'A IA indicou uma Unidade de Contexto que não estava no lote enviado.',

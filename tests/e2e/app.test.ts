@@ -23,6 +23,8 @@ let generationProjectFile = '';
 let generationUserData = '';
 let validationProjectFile = '';
 let validationUserData = '';
+let transversalProjectFile = '';
+let transversalUserData = '';
 let txtPath = '';
 let docxPath = '';
 let fallbackPath = '';
@@ -115,9 +117,11 @@ beforeAll(async () => {
   directory = tempDir('dialogo-e2e-');
   generationUserData = tempDir('dialogo-e2e-userdata-');
   validationUserData = tempDir('dialogo-e2e-validacao-');
+  transversalUserData = tempDir('dialogo-e2e-transversal-');
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
   generationProjectFile = newProjectFile(directory, 'pipeline-bardin');
   validationProjectFile = newProjectFile(directory, 'validacao-guiada');
+  transversalProjectFile = newProjectFile(directory, 'telas-transversais');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
   fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
@@ -134,6 +138,7 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
   rmSync(generationUserData, { recursive: true, force: true });
   rmSync(validationUserData, { recursive: true, force: true });
+  rmSync(transversalUserData, { recursive: true, force: true });
 });
 
 describe('janela Electron ponta a ponta', () => {
@@ -2051,6 +2056,282 @@ describe('janela Electron ponta a ponta', () => {
       }
       rmSync(treeDirectory, { recursive: true, force: true });
       rmSync(treeUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('opera a Bandeja de Atenção e a Trilha de Auditoria sem perder o estado da fila guiada (Issue #13)', async () => {
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: transversalUserData,
+      });
+      app = launched.app;
+      const { page } = launched;
+
+      // 1) Cria projeto e importa dois materiais sintéticos (E01 e E02)
+      await page.getByTestId('project-path').fill(transversalProjectFile);
+      await page.getByTestId('project-title').fill('Telas Transversais E2E');
+      await page.getByTestId('project-objective').fill('Testar Bandeja e Auditoria.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista sintética 1');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E02_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista sintética 2');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E02_SINTETICO"]');
+
+      // 2) Seleciona E01 e gera sugestões (2 sugestões + 1 quarentena em CU-003)
+      const firstMaterialValue = await page.$$eval(
+        '[data-testid="generation-material"] option',
+        (options) =>
+          (options.find(
+            (option) =>
+              option instanceof HTMLOptionElement &&
+              option.textContent?.includes('E01_SINTETICO') === true,
+          ) as HTMLOptionElement | undefined)?.value ?? '',
+      );
+      expect(firstMaterialValue).not.toBe('');
+      await page.getByTestId('generation-material').selectOption(firstMaterialValue);
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-e2e');
+      await page.getByTestId('ai-base-url').fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('5');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      expect(await page.getByTestId('quarantine-badge').textContent()).toBe('1');
+
+      // 3) Abre a fila guiada (5b) e aceita a primeira sugestão para ter estado ativo
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 2',
+      );
+      await page.getByTestId('validation-accept').first().click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-accepted"]')
+            ?.textContent === '1',
+      );
+
+      // 4) Abre a Bandeja de Atenção pela barra transversal do cabeçalho
+      await page.getByTestId('open-quarantine-tray').click();
+      await page.waitForSelector('[data-testid="quarantine-panel"]', {
+        state: 'visible',
+      });
+      expect(await page.getByTestId('quarantine-item').count()).toBe(1);
+      expect(await page.getByTestId('quarantine-proposed').first().textContent()).toBeTruthy();
+      expect(await page.getByTestId('quarantine-original').first().textContent()).toContain(
+        'Notei continuidade no cuidado.',
+      );
+      expect(await page.getByTestId('quarantine-reason').first().textContent()).toContain(
+        'Paráfrase',
+      );
+      expect(
+        await page.getByTestId('quarantine-generated-at').first().textContent(),
+      ).toContain('gerado em');
+
+      // A fila guiada permanece aberta e no mesmo estado
+      expect(await page.getByTestId('validation-panel').isVisible()).toBe(true);
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 2',
+      );
+
+      // 5) "Ver no texto" abre e destaca a CU-003 no painel de leitura
+      await page.getByTestId('quarantine-view-in-text').first().click();
+      await page.waitForSelector('#context-panel', { state: 'visible' });
+      await page.waitForSelector(
+        '[data-testid="context-unit"][data-highlighted="true"]',
+      );
+      const highlightedText = await page
+        .locator('[data-testid="context-unit"][data-highlighted="true"]')
+        .textContent();
+      expect(highlightedText).toContain('CU-003');
+      expect(highlightedText).toContain('Notei continuidade no cuidado.');
+      // Fila guiada continua preservada
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 2',
+      );
+
+      // 6) "Ajustar o recorte manualmente": primeiro testa recorte inválido (fora dos limites)
+      await page.getByTestId('quarantine-adjust-open').first().click();
+      await page.waitForSelector('[data-testid="quarantine-adjust-form"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('quarantine-adjust-start').fill('0');
+      await page.getByTestId('quarantine-adjust-code').fill('Continuidade do cuidado');
+      await page.getByTestId('quarantine-adjust-category').fill('Organização do cuidado');
+      await page.getByTestId('quarantine-adjust-save').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="quarantine-message"]')
+            ?.textContent?.includes('ultrapassa os limites da Unidade de Contexto') ===
+          true,
+      );
+      // Continua pendente
+      expect(await page.getByTestId('quarantine-item').count()).toBe(1);
+
+      // 7) Agora seleciona um trecho literal válido dentro da CU-003 e salva
+      await page.evaluate(() => {
+        const box = document.querySelector('[data-testid="quarantine-adjust-text"]');
+        const node = box?.firstChild;
+        if (!box || !node) {
+          return;
+        }
+        const content = node.textContent ?? '';
+        const phrase = 'Notei continuidade no cuidado.';
+        const index = content.indexOf(phrase);
+        if (index < 0) {
+          return;
+        }
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + phrase.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        box.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="quarantine-adjust-preview"]')
+            ?.textContent?.includes('Notei continuidade no cuidado.') === true,
+      );
+      await page.getByTestId('quarantine-adjust-save').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="quarantine-badge"]')?.textContent ===
+          '0',
+      );
+      expect(await page.getByTestId('quarantine-empty').isVisible()).toBe(true);
+
+      // 8) Gera sugestões para E02 para testar "Descartar esta sugestão"
+      const secondMaterialValue = await page.$$eval(
+        '[data-testid="generation-material"] option',
+        (options) =>
+          (options.find(
+            (option) =>
+              option instanceof HTMLOptionElement &&
+              option.textContent?.includes('E02_SINTETICO') === true,
+          ) as HTMLOptionElement | undefined)?.value ?? '',
+      );
+      expect(secondMaterialValue).not.toBe('');
+      await page.getByTestId('generation-material').selectOption(secondMaterialValue);
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      await page.getByTestId('review-attention').click();
+      await page.waitForSelector('[data-testid="quarantine-item"]');
+      expect(await page.getByTestId('quarantine-badge').textContent()).toBe('1');
+
+      await page.getByTestId('quarantine-discard').first().click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="quarantine-badge"]')?.textContent ===
+          '0',
+      );
+
+      // Filtro "Todos (com histórico)" mostra os 2 itens resolvidos (ajustada + descartada)
+      await page.getByTestId('quarantine-filter-all').click();
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-testid="quarantine-item"]').length === 2,
+      );
+      const outcomes = await page
+        .locator('[data-testid="quarantine-outcome"]')
+        .allTextContents();
+      expect(outcomes).toEqual(expect.arrayContaining(['Ajustada', 'Descartada']));
+
+      // 9) Abre a Trilha de Auditoria e confere a ordem cronológica das 3 decisões
+      await page.getByTestId('open-audit-trail').click();
+      await page.waitForSelector('[data-testid="audit-panel"]', {
+        state: 'visible',
+      });
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-testid="audit-entry"]').length === 3,
+      );
+      const actions = await page
+        .locator('[data-testid="audit-action"]')
+        .allTextContents();
+      expect(actions).toEqual([
+        'Sugestão aceita',
+        'Ajuste manual na Bandeja de Atenção',
+        'Descarte na Bandeja de Atenção',
+      ]);
+
+      await app.close();
+      app = null;
+
+      // 10) Confere persistência real no .dialogo.sqlite
+      const db = openRawDatabase(transversalProjectFile);
+      try {
+        const quarantineRows = db
+          .prepare(
+            `SELECT outcome FROM quarantined_suggestions ORDER BY resolved_at ASC`,
+          )
+          .all() as Array<{ outcome: string }>;
+        expect(quarantineRows.map((row) => row.outcome)).toEqual([
+          'ajustada',
+          'descartada',
+        ]);
+
+        const manualUnits = db
+          .prepare(
+            `SELECT verbatim_text, created_by, review_status
+             FROM registration_units WHERE created_by = 'pesquisador'`,
+          )
+          .all() as Array<{
+          verbatim_text: string;
+          created_by: string;
+          review_status: string;
+        }>;
+        expect(manualUnits).toEqual([
+          {
+            verbatim_text: 'Notei continuidade no cuidado.',
+            created_by: 'pesquisador',
+            review_status: 'validada',
+          },
+        ]);
+
+        const auditRows = db
+          .prepare(
+            `SELECT action_type FROM researcher_decisions_log ORDER BY created_at ASC, rowid ASC`,
+          )
+          .all() as Array<{ action_type: string }>;
+        expect(auditRows.map((row) => row.action_type)).toEqual([
+          'aceitar_sugestao',
+          'criar_manual',
+          'rejeitar_sugestao',
+        ]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
     }
   });
 });

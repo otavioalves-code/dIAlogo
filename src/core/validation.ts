@@ -337,7 +337,7 @@ interface ExistingCodeRow {
   color_hex: string;
 }
 
-function ensureCategoryAndCode(
+export function ensureCategoryAndCode(
   db: DatabaseSync,
   projectId: string,
   codeNameValue: string,
@@ -589,7 +589,7 @@ function upsertUnitCode(
   ).run(registrationUnitId, codeId, suggestionId, source);
 }
 
-function translateDecisionError(error: unknown): never {
+export function translateDecisionError(error: unknown): never {
   if (error instanceof UserFacingError) {
     throw error;
   }

@@ -1,7 +1,9 @@
 import type {
+  AdjustQuarantineRequest,
   AiCodebook,
   AiProviderKind,
   AiSettingsView,
+  AuditLogEntryView,
   CategoryEvidenceView,
   CategoryNodeDetailView,
   CategoryTreeNodeKind,
@@ -68,6 +70,23 @@ let validationEditDraft: ValidationEditDraft | null = null;
 let validationLastFocusUnitId: string | null = null;
 let validationBusy = false;
 
+interface QuarantineAdjustDraft {
+  quarantineId: string;
+  contextUnitStartOffset: number;
+  contextUnitEndOffset: number;
+  startOffset: number;
+  endOffset: number;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+}
+
+let quarantineEntries: QuarantineEntryView[] = [];
+let quarantineIncludeResolved = false;
+let quarantineAdjustDraft: QuarantineAdjustDraft | null = null;
+let quarantineBusy = false;
+let highlightedContextUnitId: string | null = null;
+
 let categoryTree: CategoryTreeView | null = null;
 let selectedTreeNodeId: string | null = null;
 let selectedTreeNodeKind: CategoryTreeNodeKind | null = null;
@@ -124,12 +143,14 @@ function showWelcome(): void {
   element('welcome-screen').hidden = false;
   element('workspace-screen').hidden = true;
   element('project-chip').hidden = true;
+  element('transversal-nav').hidden = true;
 }
 
 function applyWorkspace(state: WorkspaceState): void {
   element('welcome-screen').hidden = true;
   element('workspace-screen').hidden = false;
   element('project-chip').hidden = false;
+  element('transversal-nav').hidden = false;
 
   element('project-title-chip').textContent = state.project.title;
   element('project-path-chip').textContent = state.project.filePath;
@@ -163,8 +184,17 @@ function applyWorkspace(state: WorkspaceState): void {
   setMessage(element('ai-message'), '', null);
   setMessage(element('summary-message'), '', null);
   element('generation-summary-panel').hidden = true;
-  element('quarantine-box').hidden = true;
+  element('quarantine-panel').hidden = true;
   element('quarantine-list').replaceChildren();
+  setMessage(element('quarantine-message'), '', null);
+  quarantineEntries = [];
+  quarantineIncludeResolved = false;
+  quarantineAdjustDraft = null;
+  highlightedContextUnitId = null;
+  updateQuarantineFilterButtons();
+  element('audit-panel').hidden = true;
+  element('audit-list').replaceChildren();
+  setMessage(element('audit-message'), '', null);
   element('ai-progress-wrap').hidden = true;
   element('replace-pending-wrap').hidden = true;
   element<HTMLInputElement>('replace-pending').checked = false;
@@ -175,6 +205,7 @@ function applyWorkspace(state: WorkspaceState): void {
   populateGenerationMaterials(state.materials, state.materials[0]?.id ?? null);
   void refreshAiSettings();
   void refreshPendingGeneration();
+  void refreshQuarantineBadge();
   void refreshNextCode();
   void refreshCategoryTree();
 }
@@ -583,7 +614,6 @@ async function handleGenerateSuggestions(): Promise<void> {
   setGenerationBusy(true);
   setMessage(element('ai-message'), 'Preparando a geração…', 'info');
   element('generation-summary-panel').hidden = true;
-  element('quarantine-box').hidden = true;
   updateProgress({
     phase: 'preparing',
     batchIndex: 0,
@@ -610,6 +640,7 @@ async function handleGenerateSuggestions(): Promise<void> {
     const summary = await unwrap(api.generateSuggestions(request));
     showGenerationSummary(summary);
     await refreshPendingGeneration();
+    void refreshQuarantineBadge();
   } catch (error) {
     showError(element('ai-message'), error);
   } finally {
@@ -637,8 +668,6 @@ function showGenerationSummary(summary: GenerationSummary): void {
     `${summary.batches} lote(s) · ${providerLabel(summary.provider)} · ${summary.model} · ` +
     `${summary.batchSize} Unidade(s) de Contexto por lote · começou em ${formatTimestamp(summary.startedAt)} e terminou em ${formatTimestamp(summary.finishedAt)}.`;
   element('generation-summary-panel').hidden = false;
-  element('quarantine-box').hidden = true;
-  element('quarantine-list').replaceChildren();
   setMessage(element('summary-message'), '', null);
   setMessage(
     element('ai-message'),
@@ -651,75 +680,643 @@ function showGenerationSummary(summary: GenerationSummary): void {
   });
 }
 
-function quarantineItem(entry: QuarantineEntryView): HTMLElement {
-  const item = document.createElement('li');
-  item.className = 'quarantine-item';
-  item.setAttribute('data-testid', 'quarantine-item');
-
-  const heading = document.createElement('strong');
-  heading.textContent = `${entry.displayId} · `;
-  const reason = document.createElement('span');
-  reason.className = 'quarantine-reason';
-  reason.textContent = entry.reasonLabel;
-  item.append(heading, reason);
-
-  const proposed = document.createElement('span');
-  proposed.className = 'quarantine-proposed';
-  proposed.setAttribute('data-testid', 'quarantine-proposed');
-  proposed.textContent = `A IA propôs: ${entry.proposedText}`;
-  item.append(proposed);
-
-  const meta = document.createElement('span');
-  meta.className = 'quarantine-meta';
-  meta.textContent = `${entry.reason} · gerado em ${formatTimestamp(entry.generatedAt)}`;
-  item.append(meta);
-
-  const details = document.createElement('details');
-  const summary = document.createElement('summary');
-  summary.textContent = 'Ver o contexto original';
-  const original = document.createElement('p');
-  original.className = 'quarantine-proposed';
-  original.textContent = entry.originalText;
-  details.append(summary, original);
-  item.append(details);
-
-  return item;
+function updateQuarantineBadgeCount(pendingCount: number): void {
+  const badge = element('quarantine-badge');
+  badge.textContent = String(pendingCount);
+  badge.dataset.count = String(pendingCount);
 }
 
-async function handleReviewAttention(): Promise<void> {
-  const materialId = generationMaterialId;
-  if (!materialId) {
+async function refreshQuarantineBadge(): Promise<void> {
+  try {
+    const pending = await unwrap(api.listQuarantine(undefined, false));
+    updateQuarantineBadgeCount(pending.length);
+  } catch {
+    // Sem projeto aberto ou erro temporário; a abertura da Bandeja reporta detalhes.
+  }
+}
+
+function updateQuarantineFilterButtons(): void {
+  element('quarantine-filter-pending').setAttribute(
+    'aria-pressed',
+    quarantineIncludeResolved ? 'false' : 'true',
+  );
+  element('quarantine-filter-all').setAttribute(
+    'aria-pressed',
+    quarantineIncludeResolved ? 'true' : 'false',
+  );
+}
+
+function quarantineOutcomeLabel(outcome: QuarantineEntryView['outcome']): string {
+  if (outcome === 'ajustada') {
+    return 'Ajustada';
+  }
+  if (outcome === 'descartada') {
+    return 'Descartada';
+  }
+  return 'Pendente';
+}
+
+function quarantineDraftPreview(
+  entry: QuarantineEntryView,
+  draft: QuarantineAdjustDraft,
+): string {
+  if (
+    draft.startOffset < entry.contextUnitStartOffset ||
+    draft.endOffset > entry.contextUnitEndOffset
+  ) {
+    return 'Recorte fora dos limites desta Unidade de Contexto (será bloqueado ao salvar).';
+  }
+  if (draft.endOffset <= draft.startOffset) {
+    return 'Selecione pelo menos um caractere dentro do texto original.';
+  }
+  const relStart = draft.startOffset - entry.contextUnitStartOffset;
+  const relEnd = draft.endOffset - entry.contextUnitStartOffset;
+  return `“${codePointSlice(entry.originalText, relStart, relEnd)}”`;
+}
+
+function applySelectionToQuarantineDraft(
+  entry: QuarantineEntryView,
+  textNodeContainer: HTMLElement,
+): void {
+  const draft = quarantineAdjustDraft;
+  if (!draft || draft.quarantineId !== entry.id) {
+    return;
+  }
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  if (
+    !textNodeContainer.contains(range.startContainer) ||
+    !textNodeContainer.contains(range.endContainer)
+  ) {
     return;
   }
   try {
-    const entries = await unwrap(api.listQuarantine(materialId));
-    const list = element<HTMLUListElement>('quarantine-list');
+    const startPrefix = document.createRange();
+    startPrefix.selectNodeContents(textNodeContainer);
+    startPrefix.setEnd(range.startContainer, range.startOffset);
+    const endPrefix = document.createRange();
+    endPrefix.selectNodeContents(textNodeContainer);
+    endPrefix.setEnd(range.endContainer, range.endOffset);
+    const start = entry.contextUnitStartOffset + countCodePoints(startPrefix.toString());
+    const end = entry.contextUnitStartOffset + countCodePoints(endPrefix.toString());
+    if (end > start) {
+      draft.startOffset = start;
+      draft.endOffset = end;
+      renderQuarantineList();
+      setMessage(
+        element('quarantine-message'),
+        'Trecho selecionado. Confira o Código e clique em “Salvar recorte validado”.',
+        'info',
+      );
+    }
+  } catch {
+    // Ignora seleções inconsistentes do DOM.
+  }
+}
+
+function createQuarantineAdjustForm(entry: QuarantineEntryView): HTMLElement {
+  const draft = quarantineAdjustDraft!;
+  const form = document.createElement('div');
+  form.className = 'quarantine-adjust-form';
+  form.setAttribute('data-testid', 'quarantine-adjust-form');
+
+  const title = document.createElement('h4');
+  title.textContent = 'Ajustar o recorte manualmente';
+
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent =
+    `Selecione com o mouse o trecho literal dentro de ${entry.displayId} (posições ${entry.contextUnitStartOffset} a ${entry.contextUnitEndOffset}) ou ajuste os números abaixo. Recortes fora da Unidade de Contexto são bloqueados.`;
+
+  const selectable = document.createElement('div');
+  selectable.className = 'quarantine-selectable';
+  selectable.setAttribute('data-testid', 'quarantine-adjust-text');
+  selectable.textContent = entry.originalText;
+  selectable.addEventListener('mouseup', () => {
+    applySelectionToQuarantineDraft(entry, selectable);
+  });
+
+  const offsetsRow = document.createElement('div');
+  offsetsRow.className = 'quarantine-offsets';
+
+  const startField = document.createElement('div');
+  startField.className = 'field';
+  const startLabel = document.createElement('label');
+  startLabel.htmlFor = `quarantine-start-${entry.id}`;
+  startLabel.textContent = 'Início do recorte (posição)';
+  const startInput = document.createElement('input');
+  startInput.id = `quarantine-start-${entry.id}`;
+  startInput.setAttribute('data-testid', 'quarantine-adjust-start');
+  startInput.type = 'number';
+  startInput.value = String(draft.startOffset);
+  startField.append(startLabel, startInput);
+
+  const endField = document.createElement('div');
+  endField.className = 'field';
+  const endLabel = document.createElement('label');
+  endLabel.htmlFor = `quarantine-end-${entry.id}`;
+  endLabel.textContent = 'Fim do recorte (posição)';
+  const endInput = document.createElement('input');
+  endInput.id = `quarantine-end-${entry.id}`;
+  endInput.setAttribute('data-testid', 'quarantine-adjust-end');
+  endInput.type = 'number';
+  endInput.value = String(draft.endOffset);
+  endField.append(endLabel, endInput);
+
+  offsetsRow.append(startField, endField);
+
+  const preview = document.createElement('p');
+  preview.className = 'validation-edit-preview';
+  preview.setAttribute('data-testid', 'quarantine-adjust-preview');
+  preview.textContent = `Trecho selecionado: ${quarantineDraftPreview(entry, draft)}`;
+
+  const syncOffsets = (): void => {
+    draft.startOffset = Number(startInput.value);
+    draft.endOffset = Number(endInput.value);
+    preview.textContent = `Trecho selecionado: ${quarantineDraftPreview(entry, draft)}`;
+  };
+  startInput.addEventListener('input', syncOffsets);
+  endInput.addEventListener('input', syncOffsets);
+
+  const codeField = document.createElement('div');
+  codeField.className = 'field';
+  const codeLabel = document.createElement('label');
+  codeLabel.htmlFor = `quarantine-code-${entry.id}`;
+  codeLabel.textContent = 'Código';
+  const codeInput = document.createElement('input');
+  codeInput.id = `quarantine-code-${entry.id}`;
+  codeInput.setAttribute('data-testid', 'quarantine-adjust-code');
+  codeInput.type = 'text';
+  codeInput.value = draft.codeName;
+  codeInput.placeholder = 'Ex.: Continuidade do cuidado';
+  codeInput.addEventListener('input', () => {
+    draft.codeName = codeInput.value;
+  });
+  codeField.append(codeLabel, codeInput);
+
+  const categoryField = document.createElement('div');
+  categoryField.className = 'field';
+  const categoryLabel = document.createElement('label');
+  categoryLabel.htmlFor = `quarantine-category-${entry.id}`;
+  categoryLabel.textContent = 'Categoria (nível 1, opcional)';
+  const categoryInput = document.createElement('input');
+  categoryInput.id = `quarantine-category-${entry.id}`;
+  categoryInput.setAttribute('data-testid', 'quarantine-adjust-category');
+  categoryInput.type = 'text';
+  categoryInput.value = draft.categoryName;
+  categoryInput.addEventListener('input', () => {
+    draft.categoryName = categoryInput.value;
+  });
+  categoryField.append(categoryLabel, categoryInput);
+
+  const subcategoryField = document.createElement('div');
+  subcategoryField.className = 'field';
+  const subcategoryLabel = document.createElement('label');
+  subcategoryLabel.htmlFor = `quarantine-subcategory-${entry.id}`;
+  subcategoryLabel.textContent = 'Subcategoria (nível 2, opcional)';
+  const subcategoryInput = document.createElement('input');
+  subcategoryInput.id = `quarantine-subcategory-${entry.id}`;
+  subcategoryInput.setAttribute('data-testid', 'quarantine-adjust-subcategory');
+  subcategoryInput.type = 'text';
+  subcategoryInput.value = draft.subcategoryName;
+  subcategoryInput.addEventListener('input', () => {
+    draft.subcategoryName = subcategoryInput.value;
+  });
+  subcategoryField.append(subcategoryLabel, subcategoryInput);
+
+  const actions = document.createElement('div');
+  actions.className = 'row quarantine-card-actions';
+  const saveButton = document.createElement('button');
+  saveButton.type = 'button';
+  saveButton.textContent = 'Salvar recorte validado';
+  saveButton.setAttribute('data-testid', 'quarantine-adjust-save');
+  saveButton.addEventListener('click', () => {
+    void saveQuarantineAdjust();
+  });
+
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'secondary';
+  cancelButton.textContent = 'Cancelar';
+  cancelButton.setAttribute('data-testid', 'quarantine-adjust-cancel');
+  cancelButton.addEventListener('click', () => {
+    quarantineAdjustDraft = null;
+    setMessage(element('quarantine-message'), '', null);
+    renderQuarantineList();
+  });
+
+  actions.append(saveButton, cancelButton);
+  form.append(
+    title,
+    hint,
+    selectable,
+    offsetsRow,
+    preview,
+    codeField,
+    categoryField,
+    subcategoryField,
+    actions,
+  );
+  return form;
+}
+
+function quarantineItem(entry: QuarantineEntryView): HTMLElement {
+  const card = document.createElement('article');
+  card.className = 'quarantine-card';
+  card.setAttribute('data-testid', 'quarantine-item');
+  card.dataset.quarantineId = entry.id;
+  card.dataset.outcome = entry.outcome;
+
+  const head = document.createElement('div');
+  head.className = 'quarantine-card-head';
+
+  const heading = document.createElement('strong');
+  heading.textContent = `${entry.materialExternalCode} · ${entry.displayId}`;
+
+  const metaRight = document.createElement('div');
+  metaRight.className = 'row';
+  const badge = document.createElement('span');
+  badge.className = `quarantine-outcome outcome-${entry.outcome}`;
+  badge.setAttribute('data-testid', 'quarantine-outcome');
+  badge.textContent = quarantineOutcomeLabel(entry.outcome);
+
+  const time = document.createElement('span');
+  time.className = 'quarantine-meta';
+  time.setAttribute('data-testid', 'quarantine-generated-at');
+  time.textContent = `gerado em ${formatTimestamp(entry.generatedAt)}`;
+  metaRight.append(badge, time);
+  head.append(heading, metaRight);
+
+  const reasonBox = document.createElement('p');
+  reasonBox.className = 'quarantine-reason-box';
+  reasonBox.setAttribute('data-testid', 'quarantine-reason');
+  reasonBox.textContent = `Motivo da retenção: ${entry.reasonLabel} (${entry.reason})`;
+
+  const compare = document.createElement('div');
+  compare.className = 'quarantine-compare';
+  compare.setAttribute('data-testid', 'quarantine-compare');
+
+  const proposedPane = document.createElement('div');
+  proposedPane.className = 'quarantine-pane';
+  const proposedTitle = document.createElement('h4');
+  proposedTitle.textContent = 'O que a IA escreveu';
+  const proposedText = document.createElement('p');
+  proposedText.className = 'quarantine-pane-text';
+  proposedText.setAttribute('data-testid', 'quarantine-proposed');
+  proposedText.textContent = entry.proposedText;
+  proposedPane.append(proposedTitle, proposedText);
+
+  if (entry.proposedCodeName) {
+    const proposedMeta = document.createElement('p');
+    proposedMeta.className = 'quarantine-meta';
+    const cat = entry.proposedCategoryName
+      ? entry.proposedSubcategoryName
+        ? `${entry.proposedCategoryName} > ${entry.proposedSubcategoryName}`
+        : entry.proposedCategoryName
+      : 'Sem Categoria';
+    proposedMeta.textContent = `Código sugerido: ${entry.proposedCodeName} · ${cat}`;
+    proposedPane.append(proposedMeta);
+  }
+
+  const originalPane = document.createElement('div');
+  originalPane.className = 'quarantine-pane';
+  const originalTitle = document.createElement('h4');
+  originalTitle.textContent = `O que existe no texto original (${entry.displayId})`;
+  const originalText = document.createElement('p');
+  originalText.className = 'quarantine-pane-text';
+  originalText.setAttribute('data-testid', 'quarantine-original');
+  originalText.textContent = entry.originalText;
+  originalPane.append(originalTitle, originalText);
+
+  compare.append(proposedPane, originalPane);
+
+  const actions = document.createElement('div');
+  actions.className = 'row quarantine-card-actions';
+
+  const viewButton = document.createElement('button');
+  viewButton.type = 'button';
+  viewButton.className = 'secondary';
+  viewButton.textContent = 'Ver no texto';
+  viewButton.setAttribute('data-testid', 'quarantine-view-in-text');
+  viewButton.addEventListener('click', () => {
+    void viewQuarantineInText(entry);
+  });
+  actions.append(viewButton);
+
+  if (entry.outcome === 'pendente') {
+    const adjustButton = document.createElement('button');
+    adjustButton.type = 'button';
+    adjustButton.textContent = 'Ajustar o recorte manualmente';
+    adjustButton.setAttribute('data-testid', 'quarantine-adjust-open');
+    adjustButton.addEventListener('click', () => {
+      startQuarantineAdjust(entry);
+    });
+
+    const discardButton = document.createElement('button');
+    discardButton.type = 'button';
+    discardButton.className = 'secondary';
+    discardButton.textContent = 'Descartar esta sugestão';
+    discardButton.setAttribute('data-testid', 'quarantine-discard');
+    discardButton.addEventListener('click', () => {
+      void discardQuarantineEntry(entry);
+    });
+
+    actions.append(adjustButton, discardButton);
+  } else if (entry.resolvedAt) {
+    const resolvedMeta = document.createElement('span');
+    resolvedMeta.className = 'quarantine-meta';
+    resolvedMeta.textContent = `Resolvido em ${formatTimestamp(entry.resolvedAt)}`;
+    actions.append(resolvedMeta);
+  }
+
+  card.append(head, reasonBox, compare, actions);
+
+  if (
+    entry.outcome === 'pendente' &&
+    quarantineAdjustDraft?.quarantineId === entry.id
+  ) {
+    card.append(createQuarantineAdjustForm(entry));
+  }
+
+  return card;
+}
+
+function renderQuarantineList(): void {
+  const list = element('quarantine-list');
+  list.replaceChildren();
+
+  if (quarantineEntries.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.setAttribute('data-testid', 'quarantine-empty');
+    empty.textContent = quarantineIncludeResolved
+      ? 'Nenhum trecho em atenção registrado neste projeto.'
+      : 'Nenhum trecho em atenção pendente neste projeto.';
+    list.append(empty);
+    return;
+  }
+
+  for (const entry of quarantineEntries) {
+    list.append(quarantineItem(entry));
+  }
+}
+
+async function openQuarantineTray(options?: {
+  includeResolved?: boolean;
+  scroll?: boolean;
+}): Promise<void> {
+  if (typeof options?.includeResolved === 'boolean') {
+    quarantineIncludeResolved = options.includeResolved;
+  }
+  updateQuarantineFilterButtons();
+  const panel = element('quarantine-panel');
+  panel.hidden = false;
+
+  try {
+    quarantineEntries = await unwrap(
+      api.listQuarantine(undefined, quarantineIncludeResolved),
+    );
+    if (
+      quarantineAdjustDraft &&
+      !quarantineEntries.some(
+        (item) =>
+          item.id === quarantineAdjustDraft?.quarantineId &&
+          item.outcome === 'pendente',
+      )
+    ) {
+      quarantineAdjustDraft = null;
+    }
+    renderQuarantineList();
+    await refreshQuarantineBadge();
+    setMessage(
+      element('quarantine-message'),
+      quarantineEntries.length === 0
+        ? quarantineIncludeResolved
+          ? 'Nenhum trecho em atenção registrado neste projeto.'
+          : 'Nenhum trecho em atenção pendente.'
+        : `${quarantineEntries.length} trecho(s) em atenção exibido(s).`,
+      'info',
+    );
+    if (options?.scroll !== false) {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } catch (error) {
+    showError(element('quarantine-message'), error);
+  }
+}
+
+function startQuarantineAdjust(entry: QuarantineEntryView): void {
+  quarantineAdjustDraft = {
+    quarantineId: entry.id,
+    contextUnitStartOffset: entry.contextUnitStartOffset,
+    contextUnitEndOffset: entry.contextUnitEndOffset,
+    startOffset: entry.contextUnitStartOffset,
+    endOffset: entry.contextUnitEndOffset,
+    codeName: entry.proposedCodeName,
+    categoryName: entry.proposedCategoryName,
+    subcategoryName: entry.proposedSubcategoryName,
+  };
+  setMessage(
+    element('quarantine-message'),
+    `Selecione o trecho literal dentro de ${entry.displayId}, informe o Código e salve o recorte validado.`,
+    'info',
+  );
+  renderQuarantineList();
+}
+
+async function saveQuarantineAdjust(): Promise<void> {
+  const draft = quarantineAdjustDraft;
+  if (!draft || quarantineBusy) {
+    return;
+  }
+  const request: AdjustQuarantineRequest = {
+    quarantineId: draft.quarantineId,
+    codeName: draft.codeName,
+    categoryName: draft.categoryName,
+    subcategoryName: draft.subcategoryName,
+    startOffset: draft.startOffset,
+    endOffset: draft.endOffset,
+  };
+
+  quarantineBusy = true;
+  try {
+    await unwrap(api.adjustQuarantine(request));
+    quarantineAdjustDraft = null;
+    quarantineEntries = await unwrap(
+      api.listQuarantine(undefined, quarantineIncludeResolved),
+    );
+    renderQuarantineList();
+    setMessage(
+      element('quarantine-message'),
+      'Recorte validado e salvo como Unidade de Registro com Código. O desfecho foi registrado na Trilha de Auditoria.',
+      'success',
+    );
+    void refreshQuarantineBadge();
+    void refreshPendingGeneration();
+    void refreshCategoryTree();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
+  } catch (error) {
+    showError(element('quarantine-message'), error);
+  } finally {
+    quarantineBusy = false;
+  }
+}
+
+async function discardQuarantineEntry(entry: QuarantineEntryView): Promise<void> {
+  if (quarantineBusy) {
+    return;
+  }
+  quarantineBusy = true;
+  try {
+    await unwrap(api.discardQuarantine(entry.id));
+    if (quarantineAdjustDraft?.quarantineId === entry.id) {
+      quarantineAdjustDraft = null;
+    }
+    quarantineEntries = await unwrap(
+      api.listQuarantine(undefined, quarantineIncludeResolved),
+    );
+    renderQuarantineList();
+    setMessage(
+      element('quarantine-message'),
+      `Sugestão de ${entry.displayId} descartada. O histórico foi preservado na Bandeja e na Trilha de Auditoria, sem entrar na árvore de categorias.`,
+      'success',
+    );
+    void refreshQuarantineBadge();
+    void refreshPendingGeneration();
+    void refreshCategoryTree();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
+  } catch (error) {
+    showError(element('quarantine-message'), error);
+  } finally {
+    quarantineBusy = false;
+  }
+}
+
+async function viewQuarantineInText(entry: QuarantineEntryView): Promise<void> {
+  let material =
+    lastMaterials.find((item) => item.id === entry.materialId) ?? null;
+  if (!material) {
+    const state = await unwrap(api.getWorkspace());
+    if (state) {
+      lastMaterials = state.materials;
+      material =
+        state.materials.find((item) => item.id === entry.materialId) ?? null;
+    }
+  }
+  if (!material) {
+    setMessage(
+      element('quarantine-message'),
+      'Material não encontrado neste projeto.',
+      'error',
+    );
+    return;
+  }
+  await loadContext(material, entry.contextUnitId);
+}
+
+async function handleReviewAttention(): Promise<void> {
+  await openQuarantineTray({ includeResolved: false, scroll: true });
+}
+
+function createAuditEntryItem(entry: AuditLogEntryView): HTMLElement {
+  const item = document.createElement('li');
+  item.className = 'audit-entry';
+  item.setAttribute('data-testid', 'audit-entry');
+  item.dataset.actionType = entry.actionType;
+  item.dataset.entityType = entry.targetEntityType;
+
+  const head = document.createElement('div');
+  head.className = 'audit-entry-head';
+
+  const left = document.createElement('div');
+  left.className = 'row';
+  const badge = document.createElement('span');
+  badge.className = 'audit-action-badge';
+  badge.setAttribute('data-testid', 'audit-action');
+  badge.textContent = entry.actionLabel;
+
+  const entity = document.createElement('span');
+  entity.className = 'audit-entity';
+  entity.setAttribute('data-testid', 'audit-entity');
+  entity.textContent = `${entry.targetEntityTypeLabel} (${entry.targetEntityId.slice(0, 8)})`;
+  left.append(badge, entity);
+
+  const time = document.createElement('span');
+  time.className = 'audit-time';
+  time.setAttribute('data-testid', 'audit-time');
+  time.textContent = formatTimestamp(entry.createdAt);
+
+  head.append(left, time);
+
+  const summary = document.createElement('p');
+  summary.className = 'audit-summary';
+  summary.setAttribute('data-testid', 'audit-summary');
+  summary.textContent = entry.summary;
+
+  const diff = document.createElement('div');
+  diff.className = 'audit-diff';
+
+  const beforeBox = document.createElement('div');
+  beforeBox.className = 'audit-diff-box';
+  beforeBox.setAttribute('data-testid', 'audit-before');
+  const beforeLabel = document.createElement('strong');
+  beforeLabel.textContent = 'Antes';
+  const beforeText = document.createElement('span');
+  beforeText.textContent = entry.beforeSummary;
+  beforeBox.append(beforeLabel, beforeText);
+
+  const afterBox = document.createElement('div');
+  afterBox.className = 'audit-diff-box';
+  afterBox.setAttribute('data-testid', 'audit-after');
+  const afterLabel = document.createElement('strong');
+  afterLabel.textContent = 'Depois';
+  const afterText = document.createElement('span');
+  afterText.textContent = entry.afterSummary;
+  afterBox.append(afterLabel, afterText);
+
+  diff.append(beforeBox, afterBox);
+  item.append(head, summary, diff);
+  return item;
+}
+
+async function refreshAuditTrail(): Promise<void> {
+  try {
+    const entries = await unwrap(api.listAuditTrail());
+    const list = element('audit-list');
     list.replaceChildren();
     if (entries.length === 0) {
-      element('quarantine-box').hidden = true;
       setMessage(
-        element('summary-message'),
-        'Nenhum trecho em atenção pendente neste material.',
+        element('audit-message'),
+        'Nenhuma decisão registrada ainda neste projeto.',
         'info',
       );
       return;
     }
     for (const entry of entries) {
-      list.append(quarantineItem(entry));
+      list.append(createAuditEntryItem(entry));
     }
-    element('quarantine-box').hidden = false;
     setMessage(
-      element('summary-message'),
-      `${entries.length} trecho(s) em atenção. Esta lista é somente leitura; a Bandeja completa virá na issue #13.`,
+      element('audit-message'),
+      `${entries.length} decisão(ões) registrada(s) em ordem cronológica.`,
       'info',
     );
-    element('quarantine-box').scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    });
   } catch (error) {
-    showError(element('summary-message'), error);
+    showError(element('audit-message'), error);
   }
+}
+
+async function openAuditTrail(): Promise<void> {
+  const panel = element('audit-panel');
+  panel.hidden = false;
+  await refreshAuditTrail();
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function resetValidation(): void {
@@ -1438,6 +2035,9 @@ async function acceptValidationSuggestion(suggestionId: string): Promise<void> {
       'success',
     );
     void refreshPendingGeneration();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
     void refreshCategoryTree();
   } catch (error) {
     showError(element('validation-message'), error);
@@ -1459,6 +2059,9 @@ async function rejectValidationSuggestion(suggestionId: string): Promise<void> {
       'success',
     );
     void refreshPendingGeneration();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -1502,6 +2105,9 @@ async function saveValidationEdit(): Promise<void> {
       'success',
     );
     void refreshPendingGeneration();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
     void refreshCategoryTree();
   } catch (error) {
     showError(element('validation-message'), error);
@@ -1715,21 +2321,39 @@ async function handleViewContexts(): Promise<void> {
   await loadContext(material);
 }
 
-async function loadContext(material: MaterialSummary): Promise<void> {
+async function loadContext(
+  material: MaterialSummary,
+  highlightUnitId: string | null = null,
+): Promise<void> {
   const panel = element('context-panel');
   panel.hidden = false;
   currentMaterial = material;
   currentMaterialId = material.id;
+  highlightedContextUnitId = highlightUnitId;
   try {
     const units = await unwrap(api.listContextUnits(material.id));
     element('context-material-label').textContent = `${material.externalCode} — ${material.title}`;
     renderUnits(units);
+    const highlightedUnit = highlightUnitId
+      ? units.find((item) => item.id === highlightUnitId) ?? null
+      : null;
     setMessage(
       element('context-message'),
-      `Este material tem ${units.length} Unidades de Contexto. Arraste uma divisória ou selecione um trecho para ajustar.`,
+      highlightedUnit
+        ? `Mostrando ${highlightedUnit.displayId} (${material.externalCode}) no painel de leitura.`
+        : `Este material tem ${units.length} Unidades de Contexto. Arraste uma divisória ou selecione um trecho para ajustar.`,
       'info',
     );
-    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (highlightedUnit) {
+      requestAnimationFrame(() => {
+        const target = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-testid="context-unit"]'),
+        ).find((node) => node.dataset.unitId === highlightedUnit.id);
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    } else {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   } catch (error) {
     showError(element('context-message'), error);
   }
@@ -1853,6 +2477,10 @@ function createUnitCard(unit: ContextUnitView, index: number): HTMLElement {
   article.className = 'unit';
   article.setAttribute('data-testid', 'context-unit');
   article.dataset.unitId = unit.id;
+  if (highlightedContextUnitId === unit.id) {
+    article.classList.add('is-highlighted');
+    article.dataset.highlighted = 'true';
+  }
 
   const head = document.createElement('div');
   head.className = 'unit-head';
@@ -2834,10 +3462,32 @@ function wireEvents(): void {
     const select = element<HTMLSelectElement>('generation-material');
     generationMaterialId = select.value || null;
     element('generation-summary-panel').hidden = true;
-    element('quarantine-box').hidden = true;
     resetValidation();
     setMessage(element('ai-message'), '', null);
     void refreshPendingGeneration();
+  });
+
+  element('open-quarantine-tray').addEventListener('click', () => {
+    void openQuarantineTray({ scroll: true });
+  });
+  element('quarantine-filter-pending').addEventListener('click', () => {
+    void openQuarantineTray({ includeResolved: false, scroll: false });
+  });
+  element('quarantine-filter-all').addEventListener('click', () => {
+    void openQuarantineTray({ includeResolved: true, scroll: false });
+  });
+  element('quarantine-close').addEventListener('click', () => {
+    element('quarantine-panel').hidden = true;
+    quarantineAdjustDraft = null;
+  });
+  element('open-audit-trail').addEventListener('click', () => {
+    void openAuditTrail();
+  });
+  element('audit-refresh').addEventListener('click', () => {
+    void refreshAuditTrail();
+  });
+  element('audit-close').addEventListener('click', () => {
+    element('audit-panel').hidden = true;
   });
 
   element('ai-provider').addEventListener('change', handleProviderChange);

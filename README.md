@@ -206,12 +206,13 @@ tests/
 
 Incluído: etapas 1 a 6 (projeto, importação, recortes manuais, geração de
 sugestões com IA, quarentena, resumo da geração, fila guiada de validação com
-persistência e trilha de auditoria, e árvore de categorias com inspeção de
-trechos, movimentação, renomeação e fusão de Códigos).
+persistência, árvore de categorias com inspeção de trechos, movimentação,
+renomeação e fusão de Códigos) e telas transversais (Bandeja de Atenção
+completa com comparação lado a lado, `Ver no texto`, ajuste manual validado e
+descarte auditável, além da Trilha de Auditoria cronológica).
 
-Fora desta entrega: Bandeja de Atenção completa (issue #13), trava de privacidade
-e exportação (issues seguintes do MVP). Por enquanto, **Revisar trecho em
-atenção** mostra uma lista compacta e somente leitura.
+Fora desta entrega: codificação manual direta na fila e gaveta da árvore
+(issue #12), trava de privacidade e exportação (issue #15).
 
 ## Aceite manual
 
