@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { parsePromptUnits } from '../../src/core/ai-simulator';
 import { DialogoProject } from '../../src/core/project';
+import { CATEGORY_PALETTE } from '../../src/core/validation';
 import { sliceCodePoints } from '../../src/core/text-offsets';
 import type {
   AiClient,
@@ -651,6 +652,21 @@ describe('árvore de categorias (etapa 6)', () => {
 });
 
 describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
+  it('não repete a cor reservada a uma Categoria proposta pela IA e ainda pendente', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+
+    project.createCategory({ name: 'Categoria a priori', originType: 'a_priori' });
+    const [created] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria a priori'`,
+    );
+    // As duas Categorias propostas (ainda pendentes) ocupam as duas primeiras cores.
+    expect(created!.color_hex.toUpperCase()).toBe(
+      CATEGORY_PALETTE[2]!.hex.toUpperCase(),
+    );
+  });
+
   it('cria Categoria, Subcategoria e Código a priori com trilha de auditoria', async () => {
     const { project } = await importedProject();
 

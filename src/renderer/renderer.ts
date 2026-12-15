@@ -2537,7 +2537,11 @@ function useDrawerCategory(): void {
   if (manualCodingDraft) {
     manualCodingDraft.categoryName = path.categoryName;
     manualCodingDraft.subcategoryName = path.subcategoryName;
-    if (manualCodingDraft.mode === 'existing') {
+    if (node.kind === 'code') {
+      // Um Código escolhido na Gaveta é reaproveitado, não recriado.
+      manualCodingDraft.mode = 'existing';
+      manualCodingDraft.codeId = node.id;
+    } else if (manualCodingDraft.mode === 'existing') {
       manualCodingDraft.mode = 'new';
       manualCodingDraft.codeId = '';
     }
@@ -4452,7 +4456,12 @@ function wireEvents(): void {
     useDrawerCategory();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && validationDrawerOpen) {
+    if (
+      event.key === 'Escape' &&
+      validationDrawerOpen &&
+      !element('validation-panel').hidden &&
+      !document.querySelector('dialog[open]')
+    ) {
       event.preventDefault();
       closeValidationDrawer();
     }

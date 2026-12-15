@@ -227,6 +227,11 @@ auditável, além da Trilha de Auditoria cronológica).
 
 Fora desta entrega: trava de privacidade e exportação (issue #15).
 
+Limitação conhecida (issue #12): a fila guiada só lista Unidades de Contexto que
+têm sugestão da IA ou codificação manual já gravada. Uma Unidade de Contexto que
+a IA ignorou por completo não aparece na fila, então o botão
+`+ Codificar manualmente este contexto` não a alcança. Fica como melhoria futura.
+
 ## Aceite manual
 
 Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar

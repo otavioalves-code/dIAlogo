@@ -5,8 +5,8 @@ import { UserFacingError } from './errors';
 import { displayContextUnitId } from './context-units';
 import {
   UNCATEGORIZED_COLOR,
+  categoryColor,
   nextDisplayOrder,
-  nextRootColor,
 } from './validation';
 import type {
   CategoryEvidenceView,
@@ -329,7 +329,10 @@ function logTreeDecision(
   );
 }
 
-function translateTreeError(error: unknown): never {
+const DUPLICATE_CODE_ON_CREATE_MESSAGE =
+  'Já existe um Código com este nome neste projeto. Selecione-o na árvore em vez de criar outro.';
+
+function translateTreeError(error: unknown, duplicateCodeMessage?: string): never {
   if (error instanceof UserFacingError) {
     throw error;
   }
@@ -346,7 +349,8 @@ function translateTreeError(error: unknown): never {
   }
   if (/UNIQUE constraint failed: codes/i.test(message)) {
     throw new UserFacingError(
-      'Já existe um Código com este nome neste projeto. Use "Fundir Código…" para unir os dois.',
+      duplicateCodeMessage ??
+        'Já existe um Código com este nome neste projeto. Use "Fundir Código…" para unir os dois.',
     );
   }
   if (/subcategoria exige categoria raiz/i.test(message)) {
@@ -399,7 +403,7 @@ export function createCategory(
       const categoryId = createId();
       const color = parent
         ? normalizeHex(parent.color_hex)
-        : nextRootColor(db, projectId);
+        : categoryColor(db, projectId, name).hex;
       db.prepare(
         `INSERT INTO categories
            (id, project_id, parent_id, level, name, definition, origin_type,
@@ -494,7 +498,7 @@ export function createCode(
       );
     });
   } catch (error) {
-    translateTreeError(error);
+    translateTreeError(error, DUPLICATE_CODE_ON_CREATE_MESSAGE);
   }
 
   return getCategoryTree(db, projectId);

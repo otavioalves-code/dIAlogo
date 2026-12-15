@@ -146,18 +146,7 @@ export function categoryColor(
     return { hex, label: colorLabelForHex(hex) };
   }
 
-  const proposed = db
-    .prepare(
-      `SELECT s.proposed_category_name AS name, MIN(s.created_at) AS first_at
-       FROM ai_suggestions s
-       WHERE s.project_id = ? AND trim(s.proposed_category_name) <> ''
-       GROUP BY s.proposed_category_name
-       ORDER BY first_at ASC, s.proposed_category_name ASC`,
-    )
-    .all(projectId) as Array<{ name: string }>;
-  const index = proposed.findIndex(
-    (row) => String(row.name).trim() === name,
-  );
+  const index = proposedCategoryNames(db, projectId).indexOf(name);
   if (index >= 0) {
     return paletteEntry(index);
   }
@@ -167,24 +156,45 @@ export function categoryColor(
   return { hex, label: colorLabelForHex(hex) };
 }
 
+/** Nomes de Categorias propostas pela IA, na ordem em que apareceram. */
+function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT s.proposed_category_name AS name, MIN(s.created_at) AS first_at
+       FROM ai_suggestions s
+       WHERE s.project_id = ? AND trim(s.proposed_category_name) <> ''
+       GROUP BY s.proposed_category_name
+       ORDER BY first_at ASC, s.proposed_category_name ASC`,
+    )
+    .all(projectId) as Array<{ name: string }>;
+  return rows.map((row) => String(row.name).trim());
+}
+
 /**
- * Cor da próxima Categoria principal: usa a primeira cor livre da paleta fixa
- * e só repete quando as oito já estão em uso.
+ * Cor da próxima Categoria principal: usa a primeira cor livre da paleta fixa.
+ * Cores já gravadas e cores reservadas a propostas pendentes da IA (ainda não
+ * criadas) contam como em uso; só repete quando as oito estão ocupadas.
  */
 export function nextRootColor(db: DatabaseSync, projectId: string): string {
   const rows = db
     .prepare(
-      `SELECT color_hex FROM categories
+      `SELECT name, color_hex FROM categories
        WHERE project_id = ? AND parent_id IS NULL AND level = 1`,
     )
-    .all(projectId) as Array<{ color_hex: string }>;
+    .all(projectId) as Array<{ name: string; color_hex: string }>;
   const used = new Set(
     rows.map((row) => String(row.color_hex).toUpperCase()),
   );
+  const createdNames = new Set(rows.map((row) => String(row.name).trim()));
+  proposedCategoryNames(db, projectId).forEach((proposedName, index) => {
+    if (!createdNames.has(proposedName)) {
+      used.add(paletteEntry(index).hex.toUpperCase());
+    }
+  });
   const free = CATEGORY_PALETTE.find(
     (entry) => !used.has(entry.hex.toUpperCase()),
   );
-  return free?.hex ?? CATEGORY_PALETTE[used.size % CATEGORY_PALETTE.length]!.hex;
+  return free?.hex ?? paletteEntry(rows.length).hex;
 }
 
 function reviewStatus(value: string): ValidationReviewStatus {
@@ -232,7 +242,8 @@ export function getValidationQueue(
               ru.verbatim_text, ru.review_status,
               s.id AS suggestion_id, s.proposed_code_name,
               s.proposed_category_name, s.proposed_subcategory_name,
-              s.justification_text, s.decision_status
+              s.justification_text, s.decision_status,
+              s.created_at AS created_at
        FROM context_units cu
        JOIN registration_units ru ON ru.context_unit_id = cu.id
        JOIN ai_suggestions s ON s.registration_unit_id = ru.id
@@ -260,7 +271,8 @@ export function getValidationQueue(
                 ''
               ) AS proposed_subcategory_name,
               'Codificação manual do pesquisador.' AS justification_text,
-              'aceita' AS decision_status
+              'aceita' AS decision_status,
+              NULL AS created_at
        FROM context_units cu
        JOIN registration_units ru ON ru.context_unit_id = cu.id
        JOIN unit_codes uc ON uc.registration_unit_id = ru.id
@@ -281,7 +293,8 @@ export function getValidationQueue(
          )
        )
 
-       ORDER BY sequence_num ASC, start_offset ASC, source ASC, suggestion_id ASC`,
+       ORDER BY sequence_num ASC, start_offset ASC, source ASC, created_at ASC,
+                suggestion_id ASC`,
     )
     .all(materialId, projectId, materialId, projectId) as unknown as QueueRow[];
 
