@@ -9,7 +9,11 @@ import type {
   CategoryTreeNodeKind,
   CategoryTreeNodeView,
   CategoryTreeView,
+  CodeOriginType,
   ContextUnitView,
+  CreateCategoryRequest,
+  CreateCodeRequest,
+  CreateManualCodingRequest,
   DialogoBridge,
   EditSuggestionRequest,
   GenerateSuggestionsRequest,
@@ -63,12 +67,34 @@ interface ValidationEditDraft {
   subcategoryName: string;
 }
 
+interface ManualCodingDraft {
+  contextUnitId: string;
+  startOffset: number;
+  endOffset: number;
+  mode: 'existing' | 'new';
+  codeId: string;
+  codeName: string;
+  categoryName: string;
+  subcategoryName: string;
+  originType: CodeOriginType;
+}
+
+type DrawerCreateMode = 'category' | 'subcategory' | 'code';
+
 let validationQueue: ValidationQueueView | null = null;
 let validationFocusUnitId: string | null = null;
 let validationSelectedSuggestionId: string | null = null;
 let validationEditDraft: ValidationEditDraft | null = null;
 let validationLastFocusUnitId: string | null = null;
 let validationBusy = false;
+let manualCodingDraft: ManualCodingDraft | null = null;
+let validationDrawerOpen = false;
+let drawerSelectedNodeId: string | null = null;
+let drawerSearch = '';
+let drawerCreateMode: DrawerCreateMode | null = null;
+let drawerCreateName = '';
+let drawerCreateParentId = '';
+let drawerBusy = false;
 
 interface QuarantineAdjustDraft {
   quarantineId: string;
@@ -1326,12 +1352,31 @@ function resetValidation(): void {
   validationEditDraft = null;
   validationLastFocusUnitId = null;
   validationBusy = false;
+  manualCodingDraft = null;
+  validationDrawerOpen = false;
+  drawerSelectedNodeId = null;
+  drawerSearch = '';
+  drawerCreateMode = null;
+  drawerCreateName = '';
+  drawerCreateParentId = '';
+  drawerBusy = false;
   element('validation-panel').hidden = true;
   element('validation-units').replaceChildren();
   element('validation-cards').replaceChildren();
   element('validation-legend').replaceChildren();
   element('validation-palette-warning').hidden = true;
   element('validation-palette-warning').textContent = '';
+  element('validation-manual-form').hidden = true;
+  element('validation-manual-form').replaceChildren();
+  element('validation-drawer').hidden = true;
+  element('validation-drawer-search').replaceChildren();
+  element<HTMLInputElement>('validation-drawer-search').value = '';
+  element('validation-drawer-tree').replaceChildren();
+  element('validation-drawer-create').hidden = true;
+  element('validation-drawer-selection').textContent =
+    'Selecione uma Categoria, Subcategoria ou Código.';
+  element<HTMLButtonElement>('validation-drawer-use').disabled = true;
+  setMessage(element('validation-drawer-message'), '', null);
   setMessage(element('validation-message'), '', null);
   element('validation-step').textContent = 'Unidade de Contexto 0 de 0';
   element('validation-focus-summary').textContent = '';
@@ -1457,6 +1502,10 @@ function renderValidation(): void {
   renderValidationLegend(queue);
   renderValidationUnits(queue);
   renderValidationCards(unit);
+  renderValidationManualForm(unit);
+  if (validationDrawerOpen) {
+    renderValidationDrawer();
+  }
 
   if (unit && validationLastFocusUnitId !== unit.id) {
     validationLastFocusUnitId = unit.id;
@@ -1618,8 +1667,12 @@ function appendValidationText(
     const active = ranges
       .filter((range) => range.startUtf16 <= start && range.endUtf16 >= end)
       .sort((left, right) => {
-        const priority = (suggestion: ValidationSuggestionView): number =>
-          suggestion.reviewStatus === 'pendente_ia' ? 0 : 1;
+        const priority = (suggestion: ValidationSuggestionView): number => {
+          if (suggestion.source === 'manual') {
+            return 0;
+          }
+          return suggestion.reviewStatus === 'pendente_ia' ? 1 : 2;
+        };
         return priority(left.suggestion) - priority(right.suggestion);
       });
     const content = text.slice(start, end);
@@ -1633,6 +1686,9 @@ function appendValidationText(
         primary.reviewStatus === 'validada'
           ? 'validation-highlight is-validated'
           : 'validation-highlight is-pending';
+      if (primary.source === 'manual') {
+        highlight.classList.add('is-manual');
+      }
       if (
         draftStartUtf16 !== null &&
         draftEndUtf16 !== null &&
@@ -1644,6 +1700,7 @@ function appendValidationText(
       highlight.style.setProperty('--highlight-color', primary.colorHex);
       highlight.setAttribute('data-testid', 'validation-highlight');
       highlight.dataset.suggestionId = primary.suggestionId;
+      highlight.dataset.source = primary.source;
       highlight.dataset.status = primary.reviewStatus;
       highlight.dataset.colorHex = primary.colorHex;
       highlight.setAttribute('role', 'button');
@@ -1802,7 +1859,11 @@ function createValidationCard(
   card.setAttribute('data-testid', 'validation-card');
   card.dataset.suggestionId = suggestion.suggestionId;
   card.dataset.status = suggestion.reviewStatus;
+  card.dataset.source = suggestion.source;
   card.dataset.codeName = suggestion.codeName;
+  if (suggestion.source === 'manual') {
+    card.classList.add('is-manual');
+  }
   if (validationSelectedSuggestionId === suggestion.suggestionId) {
     card.classList.add('is-selected');
   }
@@ -1819,6 +1880,13 @@ function createValidationCard(
   status.setAttribute('data-testid', 'validation-card-status');
   head.append(code, status);
 
+  const source = document.createElement('span');
+  source.className = 'validation-source';
+  source.setAttribute('data-testid', 'validation-card-source');
+  source.textContent =
+    suggestion.source === 'manual' ? 'Manual do pesquisador' : 'Sugestão da IA';
+  head.append(source);
+
   const path = document.createElement('p');
   path.className = 'validation-path';
   path.textContent = categoryPath(suggestion);
@@ -1833,6 +1901,16 @@ function createValidationCard(
   justification.className = 'validation-justification';
   justification.textContent = suggestion.justificationText;
   justification.setAttribute('data-testid', 'validation-justification');
+
+  if (suggestion.source === 'manual') {
+    const note = document.createElement('p');
+    note.className = 'validation-manual-note';
+    note.setAttribute('data-testid', 'validation-manual-note');
+    note.textContent =
+      'Codificação manual já validada. Não há decisão de IA pendente neste cartão.';
+    card.append(head, path, quote, justification, note);
+    return card;
+  }
 
   const actions = document.createElement('div');
   actions.className = 'row validation-card-actions';
@@ -2004,6 +2082,7 @@ function codePointSlice(text: string, start: number, end: number): string {
 
 function startValidationEdit(suggestion: ValidationSuggestionView): void {
   validationSelectedSuggestionId = suggestion.suggestionId;
+  manualCodingDraft = null;
   validationEditDraft = {
     suggestionId: suggestion.suggestionId,
     contextUnitId: suggestion.contextUnitId,
@@ -2018,6 +2097,787 @@ function startValidationEdit(suggestion: ValidationSuggestionView): void {
     'Edição aberta. Ajuste o recorte no texto ou selecione outro trecho com o mouse, altere os campos e clique em “Salvar edição”.',
     'info',
   );
+}
+
+/* Codificação manual e Gaveta da Árvore (etapa 5b) */
+
+function manualDraftPreviewText(
+  unit: ValidationContextUnitView,
+  draft: ManualCodingDraft,
+): string {
+  const textLength = countCodePoints(unit.excerptText);
+  const startRel = Math.max(0, draft.startOffset - unit.startOffset);
+  const endRel = Math.min(textLength, draft.endOffset - unit.startOffset);
+  if (endRel <= startRel) {
+    return '';
+  }
+  return codePointSlice(unit.excerptText, startRel, endRel);
+}
+
+function setDrawerMessage(
+  text: string,
+  kind: 'info' | 'error' | 'success' | null,
+): void {
+  setMessage(element('validation-drawer-message'), text, kind);
+}
+
+function openManualCoding(): void {
+  const unit = currentValidationUnit();
+  if (!unit) {
+    setValidationMessage(
+      'Abra uma Unidade de Contexto na fila antes de codificar manualmente.',
+      'error',
+    );
+    return;
+  }
+  validationEditDraft = null;
+  let startOffset = unit.startOffset;
+  let endOffset = unit.endOffset;
+  const selection = window.getSelection();
+  if (selection && selection.rangeCount > 0 && !selection.isCollapsed) {
+    const offsets = rangeOffsetsInUnit(selection.getRangeAt(0), unit);
+    if (offsets && offsets.end > offsets.start) {
+      startOffset = offsets.start;
+      endOffset = offsets.end;
+    }
+  }
+  manualCodingDraft = {
+    contextUnitId: unit.id,
+    startOffset,
+    endOffset,
+    mode: 'new',
+    codeId: '',
+    codeName: '',
+    categoryName: '',
+    subcategoryName: '',
+    originType: 'indutivo',
+  };
+  renderValidation();
+  setValidationMessage(
+    'Codificação manual aberta. Selecione outro trecho dentro desta Unidade de Contexto ou confira o recorte e preencha o Código.',
+    'info',
+  );
+  requestAnimationFrame(() => {
+    element('validation-manual-form').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  });
+}
+
+function renderValidationManualForm(
+  unit: ValidationContextUnitView | null,
+): void {
+  const container = element('validation-manual-form');
+  container.replaceChildren();
+  const draft = manualCodingDraft;
+  if (!unit || !draft || draft.contextUnitId !== unit.id) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+
+  const title = document.createElement('h4');
+  title.textContent = 'Codificar manualmente este contexto';
+  container.append(title);
+
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent =
+    'Selecione um trecho no texto à esquerda ou use o recorte atual. A Unidade de Registro será salva já validada, com origem manual do pesquisador.';
+  container.append(hint);
+
+  const preview = document.createElement('p');
+  preview.className = 'validation-manual-preview';
+  preview.setAttribute('data-testid', 'validation-manual-preview');
+  const text = manualDraftPreviewText(unit, draft);
+  preview.textContent = text
+    ? `Trecho selecionado: “${text}” (posições ${draft.startOffset}–${draft.endOffset})`
+    : 'Nenhum trecho selecionado. Selecione uma passagem com texto.';
+  container.append(preview);
+
+  const modeField = document.createElement('div');
+  modeField.className = 'field';
+  const modeLabel = document.createElement('label');
+  modeLabel.htmlFor = 'validation-manual-mode';
+  modeLabel.textContent = 'Como codificar';
+  const modeSelect = document.createElement('select');
+  modeSelect.id = 'validation-manual-mode';
+  modeSelect.setAttribute('data-testid', 'validation-manual-mode');
+  const newOption = document.createElement('option');
+  newOption.value = 'new';
+  newOption.textContent = 'Criar um novo Código';
+  const existingOption = document.createElement('option');
+  existingOption.value = 'existing';
+  existingOption.textContent = 'Usar um Código existente';
+  modeSelect.append(newOption, existingOption);
+  modeSelect.value = draft.mode;
+  modeSelect.addEventListener('change', () => {
+    draft.mode = modeSelect.value === 'existing' ? 'existing' : 'new';
+    renderValidationManualForm(currentValidationUnit());
+  });
+  modeField.append(modeLabel, modeSelect);
+  container.append(modeField);
+
+  if (draft.mode === 'existing') {
+    const codeField = document.createElement('div');
+    codeField.className = 'field';
+    const codeLabel = document.createElement('label');
+    codeLabel.htmlFor = 'validation-manual-code';
+    codeLabel.textContent = 'Código existente';
+    const select = document.createElement('select');
+    select.id = 'validation-manual-code';
+    select.setAttribute('data-testid', 'validation-manual-code');
+    const codes = categoryTree
+      ? flattenTree(categoryTree).filter((node) => node.kind === 'code')
+      : [];
+    if (codes.length === 0) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'Nenhum Código cadastrado ainda';
+      select.append(option);
+    } else {
+      for (const code of codes) {
+        const option = document.createElement('option');
+        option.value = code.id;
+        option.textContent = `${code.name} — ${drawerNodePath(categoryTree!, code)}`;
+        select.append(option);
+      }
+      if (codes.some((code) => code.id === draft.codeId)) {
+        select.value = draft.codeId;
+      } else {
+        draft.codeId = codes[0]!.id;
+        select.value = draft.codeId;
+      }
+    }
+    select.addEventListener('change', () => {
+      draft.codeId = select.value;
+    });
+    codeField.append(codeLabel, select);
+    container.append(codeField);
+  } else {
+    const codeField = document.createElement('div');
+    codeField.className = 'field';
+    const codeLabel = document.createElement('label');
+    codeLabel.htmlFor = 'validation-manual-code-name';
+    codeLabel.textContent = 'Nome do novo Código';
+    const codeInput = document.createElement('input');
+    codeInput.id = 'validation-manual-code-name';
+    codeInput.setAttribute('data-testid', 'validation-manual-code-name');
+    codeInput.type = 'text';
+    codeInput.value = draft.codeName;
+    codeInput.addEventListener('input', () => {
+      draft.codeName = codeInput.value;
+    });
+    codeField.append(codeLabel, codeInput);
+    container.append(codeField);
+
+    const categoryField = document.createElement('div');
+    categoryField.className = 'field';
+    const categoryLabel = document.createElement('label');
+    categoryLabel.htmlFor = 'validation-manual-category';
+    categoryLabel.textContent = 'Categoria principal (nível 1, opcional)';
+    const categoryInput = document.createElement('input');
+    categoryInput.id = 'validation-manual-category';
+    categoryInput.setAttribute('data-testid', 'validation-manual-category');
+    categoryInput.type = 'text';
+    categoryInput.value = draft.categoryName;
+    categoryInput.addEventListener('input', () => {
+      draft.categoryName = categoryInput.value;
+    });
+    categoryField.append(categoryLabel, categoryInput);
+    container.append(categoryField);
+
+    const subcategoryField = document.createElement('div');
+    subcategoryField.className = 'field';
+    const subcategoryLabel = document.createElement('label');
+    subcategoryLabel.htmlFor = 'validation-manual-subcategory';
+    subcategoryLabel.textContent = 'Subcategoria (nível 2, opcional)';
+    const subcategoryInput = document.createElement('input');
+    subcategoryInput.id = 'validation-manual-subcategory';
+    subcategoryInput.setAttribute(
+      'data-testid',
+      'validation-manual-subcategory',
+    );
+    subcategoryInput.type = 'text';
+    subcategoryInput.value = draft.subcategoryName;
+    subcategoryInput.addEventListener('input', () => {
+      draft.subcategoryName = subcategoryInput.value;
+    });
+    subcategoryField.append(subcategoryLabel, subcategoryInput);
+    container.append(subcategoryField);
+
+    const originField = document.createElement('div');
+    originField.className = 'field';
+    const originLabel = document.createElement('label');
+    originLabel.htmlFor = 'validation-manual-origin';
+    originLabel.textContent = 'Origem do novo Código';
+    const originSelect = document.createElement('select');
+    originSelect.id = 'validation-manual-origin';
+    originSelect.setAttribute('data-testid', 'validation-manual-origin');
+    const inductive = document.createElement('option');
+    inductive.value = 'indutivo';
+    inductive.textContent = 'Indutivo (nasce do material)';
+    const apriori = document.createElement('option');
+    apriori.value = 'a_priori';
+    apriori.textContent = 'A priori (vem do referencial teórico)';
+    originSelect.append(inductive, apriori);
+    originSelect.value = draft.originType;
+    originSelect.addEventListener('change', () => {
+      draft.originType =
+        originSelect.value === 'a_priori' ? 'a_priori' : 'indutivo';
+    });
+    originField.append(originLabel, originSelect);
+    container.append(originField);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'row validation-card-actions';
+  const save = validationButton(
+    'Salvar codificação manual',
+    'validation-manual-save',
+    '',
+    () => {
+      void saveManualCoding();
+    },
+  );
+  const drawer = validationButton(
+    'Escolher Categoria na árvore',
+    'validation-manual-drawer-open',
+    'secondary',
+    () => {
+      openValidationDrawer();
+    },
+  );
+  const cancel = validationButton(
+    'Cancelar',
+    'validation-manual-cancel',
+    'secondary',
+    () => {
+      manualCodingDraft = null;
+      setValidationMessage('', null);
+      renderValidation();
+    },
+  );
+  actions.append(save, drawer, cancel);
+  container.append(actions);
+}
+
+async function saveManualCoding(): Promise<void> {
+  const draft = manualCodingDraft;
+  const unit = currentValidationUnit();
+  if (!draft || !unit || draft.contextUnitId !== unit.id || validationBusy) {
+    return;
+  }
+  if (draft.endOffset <= draft.startOffset) {
+    setValidationMessage(
+      'Selecione um trecho com pelo menos um caractere para codificar.',
+      'error',
+    );
+    return;
+  }
+  const request: CreateManualCodingRequest = {
+    contextUnitId: unit.id,
+    startOffset: draft.startOffset,
+    endOffset: draft.endOffset,
+  };
+  if (draft.mode === 'existing') {
+    if (!draft.codeId) {
+      setValidationMessage(
+        'Escolha um Código existente ou crie um novo Código.',
+        'error',
+      );
+      return;
+    }
+    request.codeId = draft.codeId;
+  } else {
+    if (!draft.codeName.trim()) {
+      setValidationMessage(
+        'Informe o nome do novo Código antes de salvar a codificação manual.',
+        'error',
+      );
+      return;
+    }
+    if (!draft.categoryName.trim() && draft.subcategoryName.trim()) {
+      setValidationMessage(
+        'Informe a Categoria principal antes de criar uma Subcategoria (máximo de 2 níveis).',
+        'error',
+      );
+      return;
+    }
+    request.codeName = draft.codeName;
+    request.categoryName = draft.categoryName;
+    request.subcategoryName = draft.subcategoryName;
+    request.originType = draft.originType;
+  }
+
+  validationBusy = true;
+  try {
+    const queue = await unwrap(api.createManualCoding(request));
+    manualCodingDraft = null;
+    applyValidationQueue(queue, true);
+    setValidationMessage(
+      'Codificação manual salva: o trecho já está validado, ligado ao Código e registrado na trilha de auditoria.',
+      'success',
+    );
+    void refreshPendingGeneration();
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
+    void refreshCategoryTree();
+  } catch (error) {
+    showError(element('validation-message'), error);
+  } finally {
+    validationBusy = false;
+  }
+}
+
+function normalizedSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function drawerNodePath(
+  tree: CategoryTreeView,
+  node: CategoryTreeNodeView,
+): string {
+  const flat = flattenTree(tree);
+  if (node.kind === 'category') {
+    return node.name;
+  }
+  if (node.kind === 'subcategory') {
+    const parent = flat.find((candidate) => candidate.id === node.parentId);
+    return parent ? `${parent.name} > ${node.name}` : node.name;
+  }
+  const parent = node.categoryId
+    ? flat.find((candidate) => candidate.id === node.categoryId)
+    : null;
+  if (!parent) {
+    return `Sem categoria > ${node.name}`;
+  }
+  if (parent.kind === 'subcategory') {
+    const root = flat.find((candidate) => candidate.id === parent.parentId);
+    return `${root ? `${root.name} > ` : ''}${parent.name} > ${node.name}`;
+  }
+  return `${parent.name} > ${node.name}`;
+}
+
+function filterDrawerNode(
+  node: CategoryTreeNodeView,
+  query: string,
+): CategoryTreeNodeView | null {
+  const children = node.children
+    .map((child) => filterDrawerNode(child, query))
+    .filter((child): child is CategoryTreeNodeView => child !== null);
+  if (normalizedSearch(node.name).includes(query) || children.length > 0) {
+    return { ...node, children };
+  }
+  return null;
+}
+
+function filteredDrawerTree(tree: CategoryTreeView): CategoryTreeView {
+  const query = normalizedSearch(drawerSearch);
+  if (!query) {
+    return tree;
+  }
+  return {
+    categories: tree.categories
+      .map((node) => filterDrawerNode(node, query))
+      .filter((node): node is CategoryTreeNodeView => node !== null),
+    uncategorizedCodes: tree.uncategorizedCodes
+      .map((node) => filterDrawerNode(node, query))
+      .filter((node): node is CategoryTreeNodeView => node !== null),
+    totalValidated: tree.totalValidated,
+  };
+}
+
+function openValidationDrawer(): void {
+  if (!validationQueue) {
+    setValidationMessage(
+      'Abra a fila de validação antes de usar a Gaveta da Árvore.',
+      'error',
+    );
+    return;
+  }
+  validationDrawerOpen = true;
+  element('validation-drawer').hidden = false;
+  renderValidationDrawer();
+  setDrawerMessage('', null);
+  void refreshCategoryTree();
+  requestAnimationFrame(() => {
+    element<HTMLInputElement>('validation-drawer-search').focus();
+  });
+}
+
+function closeValidationDrawer(): void {
+  validationDrawerOpen = false;
+  drawerCreateMode = null;
+  element('validation-drawer').hidden = true;
+}
+
+function selectDrawerNode(node: CategoryTreeNodeView): void {
+  drawerSelectedNodeId = node.id;
+  renderValidationDrawer();
+}
+
+function useDrawerCategory(): void {
+  const tree = categoryTree;
+  const node = tree && drawerSelectedNodeId
+    ? findTreeNode(tree, drawerSelectedNodeId)
+    : null;
+  if (!tree || !node) {
+    setDrawerMessage('Selecione um nó da árvore primeiro.', 'error');
+    return;
+  }
+  const path = drawerCategoryPath(tree, node);
+  let applied = false;
+  if (manualCodingDraft) {
+    manualCodingDraft.categoryName = path.categoryName;
+    manualCodingDraft.subcategoryName = path.subcategoryName;
+    if (manualCodingDraft.mode === 'existing') {
+      manualCodingDraft.mode = 'new';
+      manualCodingDraft.codeId = '';
+    }
+    applied = true;
+  }
+  if (validationEditDraft) {
+    validationEditDraft.categoryName = path.categoryName;
+    validationEditDraft.subcategoryName = path.subcategoryName;
+    applied = true;
+  }
+  if (!applied) {
+    setDrawerMessage(
+      'Abra a codificação manual ou a edição de um cartão para aplicar esta Categoria.',
+      'error',
+    );
+    return;
+  }
+  closeValidationDrawer();
+  renderValidation();
+  setValidationMessage(
+    `Categoria aplicada: ${path.categoryName || 'Sem Categoria'}${path.subcategoryName ? ` > ${path.subcategoryName}` : ''}.`,
+    'success',
+  );
+}
+
+function drawerCategoryPath(
+  tree: CategoryTreeView,
+  node: CategoryTreeNodeView,
+): { categoryName: string; subcategoryName: string } {
+  if (node.kind === 'category') {
+    return { categoryName: node.name, subcategoryName: '' };
+  }
+  if (node.kind === 'subcategory') {
+    const parent = node.parentId ? findTreeNode(tree, node.parentId) : null;
+    return {
+      categoryName: parent?.name ?? '',
+      subcategoryName: node.name,
+    };
+  }
+  const parent = node.categoryId ? findTreeNode(tree, node.categoryId) : null;
+  if (!parent) {
+    return { categoryName: '', subcategoryName: '' };
+  }
+  if (parent.kind === 'subcategory') {
+    const root = parent.parentId
+      ? findTreeNode(tree, parent.parentId)
+      : null;
+    return {
+      categoryName: root?.name ?? '',
+      subcategoryName: parent.name,
+    };
+  }
+  return { categoryName: parent.name, subcategoryName: '' };
+}
+
+function renderValidationDrawer(): void {
+  if (!validationDrawerOpen) {
+    return;
+  }
+  const tree = categoryTree;
+  const container = element('validation-drawer-tree');
+  container.replaceChildren();
+
+  if (!tree) {
+    const loading = document.createElement('p');
+    loading.className = 'hint';
+    loading.textContent = 'Carregando a árvore de categorias…';
+    container.append(loading);
+  } else {
+    const filtered = filteredDrawerTree(tree);
+    const hasNodes =
+      filtered.categories.length > 0 ||
+      filtered.uncategorizedCodes.length > 0;
+    if (!hasNodes) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = normalizedSearch(drawerSearch)
+        ? 'Nenhuma Categoria, Subcategoria ou Código corresponde à busca.'
+        : 'Nenhuma Categoria ou Código ainda. Use os botões acima para criar.';
+      container.append(empty);
+    } else {
+      container.append(renderDrawerList(filtered.categories, true));
+      if (filtered.uncategorizedCodes.length > 0) {
+        const heading = document.createElement('h4');
+        heading.textContent = 'Códigos sem categoria';
+        container.append(
+          heading,
+          renderDrawerList(filtered.uncategorizedCodes, true),
+        );
+      }
+    }
+  }
+
+  const selected =
+    tree && drawerSelectedNodeId
+      ? findTreeNode(tree, drawerSelectedNodeId)
+      : null;
+  if (!selected && drawerSelectedNodeId) {
+    drawerSelectedNodeId = null;
+  }
+  const selection = element('validation-drawer-selection');
+  selection.textContent = selected
+    ? `Selecionado: ${drawerNodePath(tree!, selected)} · ${treeCountLabel(selected.validatedCount)}.`
+    : 'Selecione uma Categoria, Subcategoria ou Código.';
+  element<HTMLButtonElement>('validation-drawer-use').disabled =
+    !selected || (!manualCodingDraft && !validationEditDraft);
+
+  renderDrawerCreateForm();
+}
+
+function renderDrawerList(
+  nodes: CategoryTreeNodeView[],
+  isRoot: boolean,
+): HTMLUListElement {
+  const list = document.createElement('ul');
+  list.className = isRoot ? 'drawer-list is-root' : 'drawer-list';
+  list.setAttribute('role', 'group');
+  for (const node of nodes) {
+    list.append(createDrawerNode(node));
+  }
+  return list;
+}
+
+function createDrawerNode(node: CategoryTreeNodeView): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = `drawer-node drawer-node-${node.kind}`;
+  item.setAttribute('data-testid', 'drawer-tree-node');
+  item.dataset.nodeId = node.id;
+  item.dataset.nodeKind = node.kind;
+  item.dataset.nodeName = node.name;
+  item.dataset.validatedCount = String(node.validatedCount);
+  if (drawerSelectedNodeId === node.id) {
+    item.classList.add('is-selected');
+  }
+
+  const row = document.createElement('div');
+  row.className = 'drawer-node-row';
+  const label = document.createElement('button');
+  label.type = 'button';
+  label.className = 'drawer-node-label';
+  label.setAttribute('data-testid', 'drawer-tree-select');
+  const kind = document.createElement('span');
+  kind.className = 'drawer-node-kind';
+  kind.textContent =
+    node.kind === 'code'
+      ? 'Código'
+      : node.kind === 'subcategory'
+        ? 'Subcategoria'
+        : 'Categoria';
+  const name = document.createElement('span');
+  name.setAttribute('data-testid', 'drawer-tree-node-name');
+  name.textContent = node.name;
+  label.append(kind, name);
+  label.addEventListener('click', () => {
+    selectDrawerNode(node);
+  });
+  const count = document.createElement('span');
+  count.className = 'drawer-node-count';
+  count.setAttribute('data-testid', 'drawer-tree-count');
+  count.textContent = String(node.validatedCount);
+  count.title = treeCountLabel(node.validatedCount);
+  row.append(label, count);
+  item.append(row);
+
+  if (node.children.length > 0) {
+    item.append(renderDrawerList(node.children, false));
+  }
+  return item;
+}
+
+function renderDrawerCreateForm(): void {
+  const container = element('validation-drawer-create');
+  const mode = drawerCreateMode;
+  if (!mode) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  const title = element('validation-drawer-create-title');
+  title.textContent =
+    mode === 'category'
+      ? 'Nova Categoria principal'
+      : mode === 'subcategory'
+        ? 'Nova Subcategoria'
+        : 'Novo Código a priori';
+
+  const nameInput = element<HTMLInputElement>('validation-drawer-create-name');
+  nameInput.value = drawerCreateName;
+
+  const parentField = element('validation-drawer-create-parent-field');
+  const parentSelect = element<HTMLSelectElement>(
+    'validation-drawer-create-parent',
+  );
+  parentSelect.replaceChildren();
+  const tree = categoryTree;
+  if (mode === 'category' || !tree) {
+    parentField.hidden = true;
+  } else {
+    parentField.hidden = false;
+    if (mode === 'subcategory') {
+      for (const root of tree.categories) {
+        const option = document.createElement('option');
+        option.value = root.id;
+        option.textContent = root.name;
+        parentSelect.append(option);
+      }
+    } else {
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'Sem categoria';
+      parentSelect.append(none);
+      for (const root of tree.categories) {
+        const rootOption = document.createElement('option');
+        rootOption.value = root.id;
+        rootOption.textContent = root.name;
+        parentSelect.append(rootOption);
+        for (const child of root.children) {
+          if (child.kind !== 'subcategory') {
+            continue;
+          }
+          const subOption = document.createElement('option');
+          subOption.value = child.id;
+          subOption.textContent = `${root.name} > ${child.name}`;
+          parentSelect.append(subOption);
+        }
+      }
+    }
+    const options = Array.from(parentSelect.options).map(
+      (option) => option.value,
+    );
+    if (!options.includes(drawerCreateParentId)) {
+      drawerCreateParentId = options[0] ?? '';
+    }
+    parentSelect.value = drawerCreateParentId;
+  }
+}
+
+function startDrawerCreate(mode: DrawerCreateMode): void {
+  drawerCreateMode = mode;
+  drawerCreateName = '';
+  const tree = categoryTree;
+  const selected =
+    tree && drawerSelectedNodeId ? findTreeNode(tree, drawerSelectedNodeId) : null;
+  if (mode === 'subcategory') {
+    drawerCreateParentId =
+      selected?.kind === 'category'
+        ? selected.id
+        : selected?.kind === 'subcategory'
+          ? (selected.parentId ?? '')
+          : (tree?.categories[0]?.id ?? '');
+  } else if (mode === 'code') {
+    drawerCreateParentId =
+      selected?.kind === 'category' || selected?.kind === 'subcategory'
+        ? selected.id
+        : selected?.kind === 'code'
+          ? (selected.categoryId ?? '')
+          : '';
+  } else {
+    drawerCreateParentId = '';
+  }
+  renderValidationDrawer();
+  requestAnimationFrame(() => {
+    element<HTMLInputElement>('validation-drawer-create-name').focus();
+  });
+}
+
+async function confirmDrawerCreate(): Promise<void> {
+  const mode = drawerCreateMode;
+  if (!mode || drawerBusy) {
+    return;
+  }
+  const name = drawerCreateName.trim();
+  if (!name) {
+    setDrawerMessage('Informe o nome antes de criar.', 'error');
+    return;
+  }
+  if (mode === 'subcategory' && !drawerCreateParentId) {
+    setDrawerMessage(
+      'Escolha uma Categoria principal para receber a Subcategoria.',
+      'error',
+    );
+    return;
+  }
+  drawerBusy = true;
+  try {
+    let tree: CategoryTreeView;
+    if (mode === 'category') {
+      const request: CreateCategoryRequest = {
+        name,
+        originType: 'a_priori',
+      };
+      tree = await unwrap(api.createCategory(request));
+    } else if (mode === 'subcategory') {
+      const request: CreateCategoryRequest = {
+        name,
+        parentId: drawerCreateParentId,
+        originType: 'a_priori',
+      };
+      tree = await unwrap(api.createCategory(request));
+    } else {
+      const request: CreateCodeRequest = {
+        name,
+        categoryId: drawerCreateParentId || null,
+        originType: 'a_priori',
+      };
+      tree = await unwrap(api.createCode(request));
+    }
+    drawerCreateMode = null;
+    drawerCreateName = '';
+    drawerCreateParentId = '';
+    drawerSearch = '';
+    element<HTMLInputElement>('validation-drawer-search').value = '';
+    applyCategoryTree(tree);
+    const createdKind: CategoryTreeNodeKind =
+      mode === 'category'
+        ? 'category'
+        : mode === 'subcategory'
+          ? 'subcategory'
+          : 'code';
+    const created = flattenTree(tree).find(
+      (node) => node.kind === createdKind && node.name === name,
+    );
+    drawerSelectedNodeId = created?.id ?? null;
+    renderValidationDrawer();
+    setDrawerMessage(
+      mode === 'category'
+        ? 'Categoria principal criada como a priori e registrada na trilha de auditoria.'
+        : mode === 'subcategory'
+          ? 'Subcategoria criada como a priori e registrada na trilha de auditoria.'
+          : 'Código a priori criado e registrado na trilha de auditoria.',
+      'success',
+    );
+    if (!element('audit-panel').hidden) {
+      void refreshAuditTrail();
+    }
+  } catch (error) {
+    showError(element('validation-drawer-message'), error);
+  } finally {
+    drawerBusy = false;
+  }
 }
 
 async function acceptValidationSuggestion(suggestionId: string): Promise<void> {
@@ -2155,12 +3015,8 @@ function openValidationSuggestion(suggestionId: string): void {
 }
 
 function handleValidationSelection(): void {
-  const draft = validationEditDraft;
-  if (!draft) {
-    return;
-  }
   const unit = currentValidationUnit();
-  if (!unit || unit.id !== draft.contextUnitId) {
+  if (!unit) {
     return;
   }
   const selection = window.getSelection();
@@ -2169,6 +3025,23 @@ function handleValidationSelection(): void {
   }
   const offsets = rangeOffsetsInUnit(selection.getRangeAt(0), unit);
   if (!offsets || offsets.end <= offsets.start) {
+    return;
+  }
+
+  const manual = manualCodingDraft;
+  if (manual && manual.contextUnitId === unit.id) {
+    manual.startOffset = offsets.start;
+    manual.endOffset = offsets.end;
+    renderValidation();
+    setValidationMessage(
+      'Novo trecho selecionado para a codificação manual. Confira a prévia e clique em “Salvar codificação manual”.',
+      'info',
+    );
+    return;
+  }
+
+  const draft = validationEditDraft;
+  if (!draft || unit.id !== draft.contextUnitId) {
     return;
   }
   draft.startOffset = offsets.start;
@@ -2254,6 +3127,7 @@ function moveValidationFocus(delta: number): void {
   validationFocusUnitId = queue.units[index]!.id;
   validationSelectedSuggestionId = null;
   validationEditDraft = null;
+  manualCodingDraft = null;
   renderValidation();
   setValidationMessage(
     pending > 0
@@ -2279,6 +3153,8 @@ async function openValidation(materialId: string): Promise<void> {
     validationSelectedSuggestionId = null;
     validationEditDraft = null;
     validationLastFocusUnitId = null;
+    manualCodingDraft = null;
+    closeValidationDrawer();
     applyValidationQueue(queue, false);
     setValidationMessage('', null);
     setMessage(element('summary-message'), '', null);
@@ -2676,7 +3552,17 @@ function applyCategoryTree(tree: CategoryTreeView): void {
     selectedTreeNodeKind = null;
     selectedTreeNodeName = null;
   }
+  if (drawerSelectedNodeId && !findTreeNode(tree, drawerSelectedNodeId)) {
+    drawerSelectedNodeId = null;
+  }
   renderCategoryTree();
+  if (validationQueue) {
+    if (manualCodingDraft) {
+      renderValidation();
+    } else if (validationDrawerOpen) {
+      renderValidationDrawer();
+    }
+  }
   if (selectedTreeNodeId) {
     void loadCategoryNodeDetail();
   } else {
@@ -3515,6 +4401,61 @@ function wireEvents(): void {
   });
   element('validation-units').addEventListener('mouseup', () => {
     handleValidationSelection();
+  });
+  element('validation-manual-open').addEventListener('click', () => {
+    openManualCoding();
+  });
+  element('validation-drawer-open').addEventListener('click', () => {
+    openValidationDrawer();
+  });
+  element('validation-drawer-close').addEventListener('click', () => {
+    closeValidationDrawer();
+  });
+  element<HTMLInputElement>('validation-drawer-search').addEventListener(
+    'input',
+    (event) => {
+      drawerSearch = (event.target as HTMLInputElement).value;
+      renderValidationDrawer();
+    },
+  );
+  element('validation-drawer-new-category').addEventListener('click', () => {
+    startDrawerCreate('category');
+  });
+  element('validation-drawer-new-subcategory').addEventListener('click', () => {
+    startDrawerCreate('subcategory');
+  });
+  element('validation-drawer-new-code').addEventListener('click', () => {
+    startDrawerCreate('code');
+  });
+  element<HTMLInputElement>('validation-drawer-create-name').addEventListener(
+    'input',
+    (event) => {
+      drawerCreateName = (event.target as HTMLInputElement).value;
+    },
+  );
+  element<HTMLSelectElement>('validation-drawer-create-parent').addEventListener(
+    'change',
+    (event) => {
+      drawerCreateParentId = (event.target as HTMLSelectElement).value;
+    },
+  );
+  element('validation-drawer-create-confirm').addEventListener('click', () => {
+    void confirmDrawerCreate();
+  });
+  element('validation-drawer-create-cancel').addEventListener('click', () => {
+    drawerCreateMode = null;
+    drawerCreateName = '';
+    drawerCreateParentId = '';
+    renderValidationDrawer();
+  });
+  element('validation-drawer-use').addEventListener('click', () => {
+    useDrawerCategory();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && validationDrawerOpen) {
+      event.preventDefault();
+      closeValidationDrawer();
+    }
   });
 
   element('reload-category-tree').addEventListener('click', () => {

@@ -648,6 +648,22 @@
             </div>
             <div class="row validation-nav">
               <button
+                id="validation-manual-open"
+                data-testid="validation-manual-open"
+                type="button"
+                class="secondary"
+              >
+                + Codificar manualmente este contexto
+              </button>
+              <button
+                id="validation-drawer-open"
+                data-testid="validation-drawer-open"
+                type="button"
+                class="secondary"
+              >
+                Abrir árvore de categorias
+              </button>
+              <button
                 id="validation-previous"
                 data-testid="validation-previous"
                 type="button"
@@ -701,7 +717,161 @@
               <h3 id="validation-cards-title">
                 Cartões da Unidade de Contexto em foco
               </h3>
+              <div
+                id="validation-manual-form"
+                data-testid="validation-manual-form"
+                class="validation-manual-form"
+                hidden
+              ></div>
               <div id="validation-cards" data-testid="validation-cards"></div>
+            </aside>
+
+            <aside
+              id="validation-drawer"
+              data-testid="validation-drawer"
+              class="validation-drawer"
+              aria-label="Gaveta da árvore de categorias"
+              hidden
+            >
+              <div class="validation-drawer-head">
+                <div>
+                  <h3>Gaveta da árvore</h3>
+                  <p class="hint">
+                    Até dois níveis de Categoria. A busca filtra a árvore sem
+                    perder a Unidade de Contexto em revisão.
+                  </p>
+                </div>
+                <button
+                  id="validation-drawer-close"
+                  data-testid="validation-drawer-close"
+                  type="button"
+                  class="secondary"
+                >
+                  Fechar (Esc)
+                </button>
+              </div>
+
+              <p
+                id="validation-drawer-message"
+                data-testid="validation-drawer-message"
+                class="message"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <div class="field">
+                <label for="validation-drawer-search"
+                  >Buscar Categoria, Subcategoria ou Código</label
+                >
+                <input
+                  id="validation-drawer-search"
+                  data-testid="validation-drawer-search"
+                  type="search"
+                  placeholder="Digite parte do nome"
+                />
+              </div>
+
+              <div class="row validation-drawer-actions">
+                <button
+                  id="validation-drawer-new-category"
+                  data-testid="validation-drawer-new-category"
+                  type="button"
+                  class="secondary"
+                >
+                  + Nova categoria
+                </button>
+                <button
+                  id="validation-drawer-new-subcategory"
+                  data-testid="validation-drawer-new-subcategory"
+                  type="button"
+                  class="secondary"
+                >
+                  + Nova subcategoria
+                </button>
+                <button
+                  id="validation-drawer-new-code"
+                  data-testid="validation-drawer-new-code"
+                  type="button"
+                  class="secondary"
+                >
+                  + Novo código a priori
+                </button>
+              </div>
+
+              <div
+                id="validation-drawer-create"
+                data-testid="validation-drawer-create"
+                class="validation-drawer-create"
+                hidden
+              >
+                <h4 id="validation-drawer-create-title"></h4>
+                <div class="field">
+                  <label for="validation-drawer-create-name">Nome</label>
+                  <input
+                    id="validation-drawer-create-name"
+                    data-testid="validation-drawer-create-name"
+                    type="text"
+                  />
+                </div>
+                <div
+                  id="validation-drawer-create-parent-field"
+                  class="field"
+                  hidden
+                >
+                  <label for="validation-drawer-create-parent">Onde criar</label>
+                  <select
+                    id="validation-drawer-create-parent"
+                    data-testid="validation-drawer-create-parent"
+                  ></select>
+                </div>
+                <p class="hint">
+                  O item será criado como <strong>a priori</strong> e registrado
+                  na trilha de auditoria.
+                </p>
+                <div class="row">
+                  <button
+                    id="validation-drawer-create-confirm"
+                    data-testid="validation-drawer-create-confirm"
+                    type="button"
+                  >
+                    Criar
+                  </button>
+                  <button
+                    id="validation-drawer-create-cancel"
+                    data-testid="validation-drawer-create-cancel"
+                    type="button"
+                    class="secondary"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+
+              <div
+                id="validation-drawer-tree"
+                data-testid="validation-drawer-tree"
+                class="validation-drawer-tree"
+                role="tree"
+                aria-label="Árvore de categorias da gaveta"
+              ></div>
+
+              <div class="validation-drawer-selection">
+                <p
+                  id="validation-drawer-selection"
+                  data-testid="validation-drawer-selection"
+                  class="hint"
+                >
+                  Selecione uma Categoria, Subcategoria ou Código.
+                </p>
+                <button
+                  id="validation-drawer-use"
+                  data-testid="validation-drawer-use"
+                  type="button"
+                  disabled
+                >
+                  Usar esta categoria
+                </button>
+              </div>
             </aside>
           </div>
         </section>

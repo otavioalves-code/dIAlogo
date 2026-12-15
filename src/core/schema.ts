@@ -217,4 +217,29 @@ WHEN NEW.level = 2 AND NOT EXISTS (
 BEGIN
     SELECT RAISE(ABORT, 'subcategoria exige categoria raiz do mesmo projeto');
 END;
+
+CREATE TRIGGER IF NOT EXISTS trg_categories_root_unique_insert
+BEFORE INSERT ON categories
+WHEN NEW.level = 1 AND EXISTS (
+    SELECT 1 FROM categories c
+    WHERE c.project_id = NEW.project_id
+      AND c.parent_id IS NULL
+      AND c.name = NEW.name
+)
+BEGIN
+    SELECT RAISE(ABORT, 'categoria raiz duplicada no projeto');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_categories_root_unique_update
+BEFORE UPDATE OF name, parent_id, level, project_id ON categories
+WHEN NEW.level = 1 AND EXISTS (
+    SELECT 1 FROM categories c
+    WHERE c.project_id = NEW.project_id
+      AND c.parent_id IS NULL
+      AND c.name = NEW.name
+      AND c.id <> NEW.id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'categoria raiz duplicada no projeto');
+END;
 `;

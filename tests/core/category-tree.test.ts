@@ -649,3 +649,216 @@ describe('árvore de categorias (etapa 6)', () => {
     expect(linksAfter).toEqual(linksBefore);
   });
 });
+
+describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
+  it('cria Categoria, Subcategoria e Código a priori com trilha de auditoria', async () => {
+    const { project } = await importedProject();
+
+    let tree = project.createCategory({
+      name: 'Categoria a priori',
+      originType: 'a_priori',
+    });
+    const root = tree.categories.find(
+      (node) => node.name === 'Categoria a priori',
+    );
+    expect(root).toMatchObject({
+      kind: 'category',
+      parentId: null,
+      validatedCount: 0,
+    });
+
+    tree = project.createCategory({
+      name: 'Subcategoria a priori',
+      parentId: root!.id,
+      originType: 'a_priori',
+    });
+    const subcategory = tree.categories
+      .find((node) => node.id === root!.id)
+      ?.children.find((node) => node.name === 'Subcategoria a priori');
+    expect(subcategory).toMatchObject({
+      kind: 'subcategory',
+      parentId: root!.id,
+      validatedCount: 0,
+    });
+
+    tree = project.createCode({
+      name: 'Código a priori',
+      categoryId: subcategory!.id,
+      originType: 'a_priori',
+    });
+    const code = tree.categories
+      .find((node) => node.id === root!.id)
+      ?.children.find((node) => node.id === subcategory!.id)
+      ?.children.find((node) => node.name === 'Código a priori');
+    expect(code).toMatchObject({
+      kind: 'code',
+      categoryId: subcategory!.id,
+      validatedCount: 0,
+    });
+
+    const categories = rows<{
+      name: string;
+      level: number;
+      parent_id: string | null;
+      origin_type: string;
+    }>(
+      project.filePath,
+      `SELECT name, level, parent_id, origin_type
+       FROM categories ORDER BY level ASC, name ASC`,
+    );
+    expect(categories).toEqual([
+      {
+        name: 'Categoria a priori',
+        level: 1,
+        parent_id: null,
+        origin_type: 'a_priori',
+      },
+      {
+        name: 'Subcategoria a priori',
+        level: 2,
+        parent_id: root!.id,
+        origin_type: 'a_priori',
+      },
+    ]);
+
+    expect(
+      rows<{ name: string; origin_type: string; category_id: string }>(
+        project.filePath,
+        'SELECT name, origin_type, category_id FROM codes',
+      ),
+    ).toEqual([
+      {
+        name: 'Código a priori',
+        origin_type: 'a_priori',
+        category_id: subcategory!.id,
+      },
+    ]);
+
+    const audit = rows<{
+      target_entity_type: string;
+      action_type: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT target_entity_type, action_type, after_state_json
+       FROM researcher_decisions_log ORDER BY rowid ASC`,
+    );
+    expect(audit).toHaveLength(3);
+    expect(audit.map((entry) => entry.target_entity_type)).toEqual([
+      'category',
+      'category',
+      'code',
+    ]);
+    expect(audit.every((entry) => entry.action_type === 'criar_manual')).toBe(
+      true,
+    );
+    expect(JSON.parse(audit[0]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Categoria a priori',
+      nivel: 1,
+      origem_metodologica: 'a_priori',
+    });
+    expect(JSON.parse(audit[1]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Subcategoria a priori',
+      nivel: 2,
+      categoria_pai_id: root!.id,
+    });
+    expect(JSON.parse(audit[2]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Código a priori',
+      categoria_id: subcategory!.id,
+    });
+
+    const trail = project.listAuditTrail();
+    expect(trail.map((entry) => entry.actionLabel)).toEqual([
+      'Categoria criada na Gaveta da Árvore',
+      'Subcategoria criada na Gaveta da Árvore',
+      'Código criado na Gaveta da Árvore',
+    ]);
+    expect(trail[0]!.beforeSummary).toBe('Ainda não existia.');
+    expect(trail[0]!.afterSummary).toBe(
+      'Categoria principal "Categoria a priori" · origem: a priori',
+    );
+    expect(trail[1]!.afterSummary).toBe(
+      'Subcategoria "Subcategoria a priori" (em Categoria a priori) · origem: a priori',
+    );
+    expect(trail[2]!.afterSummary).toContain('Código "Código a priori"');
+    expect(trail.some((entry) => entry.afterSummary.includes('{'))).toBe(false);
+  });
+
+  it('respeita unicidade e o limite de dois níveis do SQLite', async () => {
+    const { project } = await importedProject();
+    const tree = project.createCategory({
+      name: 'Categoria principal',
+      originType: 'a_priori',
+    });
+    const root = tree.categories.find(
+      (node) => node.name === 'Categoria principal',
+    )!;
+
+    expect(() =>
+      project.createCategory({
+        name: 'Categoria principal',
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe uma Categoria principal com este nome/i);
+
+    const withSub = project.createCategory({
+      name: 'Subcategoria única',
+      parentId: root.id,
+      originType: 'a_priori',
+    });
+    const subcategory = withSub.categories
+      .find((node) => node.id === root.id)!
+      .children.find((node) => node.name === 'Subcategoria única')!;
+
+    expect(() =>
+      project.createCategory({
+        name: 'Subcategoria única',
+        parentId: root.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe uma Subcategoria com este nome/i);
+
+    expect(() =>
+      project.createCategory({
+        name: 'Terceiro nível',
+        parentId: subcategory.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Subcategoria só pode ficar dentro de uma Categoria principal/i);
+
+    project.createCode({
+      name: 'Código único',
+      categoryId: root.id,
+      originType: 'a_priori',
+    });
+    expect(() =>
+      project.createCode({
+        name: 'Código único',
+        categoryId: root.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe um Código com este nome/i);
+
+    expect(() =>
+      project.createCode({
+        name: 'Código sem destino',
+        categoryId: 'categoria-inexistente',
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Categoria não encontrada/i);
+
+    expect(
+      rows<{ name: string; level: number }>(
+        project.filePath,
+        `SELECT name, level FROM categories
+         ORDER BY level ASC, name ASC`,
+      ),
+    ).toEqual([
+      { name: 'Categoria principal', level: 1 },
+      { name: 'Subcategoria única', level: 2 },
+    ]);
+  });
+});
