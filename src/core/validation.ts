@@ -146,9 +146,9 @@ export function categoryColor(
     return { hex, label: colorLabelForHex(hex) };
   }
 
-  const index = proposedCategoryNames(db, projectId).indexOf(name);
-  if (index >= 0) {
-    return paletteEntry(index);
+  const pendingHex = pendingProposalColors(db, projectId).hexByName.get(name);
+  if (pendingHex) {
+    return { hex: pendingHex, label: colorLabelForHex(pendingHex) };
   }
   // Categoria nova criada pelo pesquisador (codificação manual): segue a mesma
   // regra da Gaveta da Árvore, para não repetir sempre a primeira cor.
@@ -171,11 +171,15 @@ function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
 }
 
 /**
- * Cor da próxima Categoria principal: usa a primeira cor livre da paleta fixa.
- * Cores já gravadas e cores reservadas a propostas pendentes da IA (ainda não
- * criadas) contam como em uso; só repete quando as oito estão ocupadas.
+ * Distribuição única de cores usada por `categoryColor` e `nextRootColor`.
+ * Cores já gravadas em Categorias principais ficam ocupadas; as propostas
+ * pendentes da IA (ainda não criadas) recebem, na ordem em que apareceram, as
+ * cores livres que sobram. Só repete cores quando a paleta inteira está ocupada.
  */
-export function nextRootColor(db: DatabaseSync, projectId: string): string {
+function pendingProposalColors(
+  db: DatabaseSync,
+  projectId: string,
+): { hexByName: Map<string, string>; savedCount: number; used: Set<string> } {
   const rows = db
     .prepare(
       `SELECT name, color_hex FROM categories
@@ -186,15 +190,30 @@ export function nextRootColor(db: DatabaseSync, projectId: string): string {
     rows.map((row) => String(row.color_hex).toUpperCase()),
   );
   const createdNames = new Set(rows.map((row) => String(row.name).trim()));
-  proposedCategoryNames(db, projectId).forEach((proposedName, index) => {
-    if (!createdNames.has(proposedName)) {
-      used.add(paletteEntry(index).hex.toUpperCase());
-    }
-  });
+  const free = CATEGORY_PALETTE.filter(
+    (entry) => !used.has(entry.hex.toUpperCase()),
+  );
+  const hexByName = new Map<string, string>();
+  proposedCategoryNames(db, projectId)
+    .filter((proposedName) => !createdNames.has(proposedName))
+    .forEach((proposedName, position) => {
+      const entry = free[position] ?? paletteEntry(rows.length + position);
+      hexByName.set(proposedName, entry.hex);
+      used.add(entry.hex.toUpperCase());
+    });
+  return { hexByName, savedCount: rows.length, used };
+}
+
+/**
+ * Cor da próxima Categoria principal: usa a primeira cor livre da paleta fixa,
+ * sem tomar as cores já gravadas nem as reservadas a propostas pendentes da IA.
+ */
+export function nextRootColor(db: DatabaseSync, projectId: string): string {
+  const { used, savedCount } = pendingProposalColors(db, projectId);
   const free = CATEGORY_PALETTE.find(
     (entry) => !used.has(entry.hex.toUpperCase()),
   );
-  return free?.hex ?? paletteEntry(rows.length).hex;
+  return free?.hex ?? paletteEntry(savedCount).hex;
 }
 
 function reviewStatus(value: string): ValidationReviewStatus {

@@ -2537,14 +2537,17 @@ function useDrawerCategory(): void {
   if (manualCodingDraft) {
     manualCodingDraft.categoryName = path.categoryName;
     manualCodingDraft.subcategoryName = path.subcategoryName;
-    if (node.kind === 'code') {
-      // Um Código escolhido na Gaveta é reaproveitado, não recriado.
-      manualCodingDraft.mode = 'existing';
-      manualCodingDraft.codeId = node.id;
-    } else if (manualCodingDraft.mode === 'existing') {
-      manualCodingDraft.mode = 'new';
-      manualCodingDraft.codeId = '';
+    if (manualCodingDraft.mode === 'existing') {
+      if (node.kind === 'code') {
+        // Quem já escolheu "Usar um Código existente" reaproveita este Código.
+        manualCodingDraft.codeId = node.id;
+      } else {
+        manualCodingDraft.mode = 'new';
+        manualCodingDraft.codeId = '';
+      }
     }
+    // No modo "Criar um novo Código" o nome digitado é preservado; a Gaveta só
+    // define onde ele ficará na árvore.
     applied = true;
   }
   if (validationEditDraft) {

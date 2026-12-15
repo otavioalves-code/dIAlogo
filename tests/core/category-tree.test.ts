@@ -652,6 +652,62 @@ describe('árvore de categorias (etapa 6)', () => {
 });
 
 describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
+  it('não repete cor quando a IA propõe Categorias depois de o pesquisador criar uma', async () => {
+    const { project, materialId, materialText } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    project.createCategory({ name: 'Categoria X', originType: 'a_priori' });
+
+    const directory = tempDir();
+    directories.push(directory);
+    const secondPath = writeTxt(directory, 'entrevista2.txt', materialText);
+    const second = await project.importMaterial({
+      filePath: secondPath,
+      externalCode: 'E02_SINTETICO',
+    });
+    await generate(project, second.id, (_unit, callIndex) => ({
+      codeName: `Código extra ${callIndex}`,
+      categoryName: 'Categoria C',
+    }));
+
+    const [saved] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria X'`,
+    );
+    const legend = project.getValidationQueue(second.id).legend;
+    const colorOfC = legend.find((entry) => entry.categoryName === 'Categoria C');
+    expect(colorOfC).toBeDefined();
+    expect(colorOfC!.colorHex.toUpperCase()).not.toBe(
+      saved!.color_hex.toUpperCase(),
+    );
+  });
+
+  it('recomeça a paleta em ordem quando as oito cores já estão em uso', async () => {
+    const { project } = await importedProject();
+    for (let index = 1; index <= 11; index += 1) {
+      project.createCategory({ name: `Categoria ${index}`, originType: 'a_priori' });
+    }
+    const colorByName = new Map(
+      rows<{ name: string; color_hex: string }>(
+        project.filePath,
+        `SELECT name, color_hex FROM categories`,
+      ).map((row) => [row.name, row.color_hex.toUpperCase()]),
+    );
+    const palette = CATEGORY_PALETTE.map((entry) => entry.hex.toUpperCase());
+    for (let index = 1; index <= 11; index += 1) {
+      expect(colorByName.get(`Categoria ${index}`)).toBe(
+        palette[(index - 1) % palette.length],
+      );
+    }
+  });
+
+  it('usa mensagem própria ao criar um Código com nome repetido', async () => {
+    const { project } = await importedProject();
+    project.createCode({ name: 'Medo', originType: 'a_priori' });
+    expect(() =>
+      project.createCode({ name: 'Medo', originType: 'a_priori' }),
+    ).toThrow(/Selecione-o na árvore/i);
+  });
+
   it('não repete a cor reservada a uma Categoria proposta pela IA e ainda pendente', async () => {
     const { project, materialId } = await importedProject();
     await generate(project, materialId, defaultSpec);
