@@ -232,6 +232,12 @@ têm sugestão da IA ou codificação manual já gravada. Uma Unidade de Context
 a IA ignorou por completo não aparece na fila, então o botão
 `+ Codificar manualmente este contexto` não a alcança. Fica como melhoria futura.
 
+Limitação conhecida (issue #12): as cores das Categorias propostas pela IA e
+ainda pendentes seguem a ordem em que aparecem. Se você rejeitar todas as
+sugestões de uma Categoria proposta, as pendentes que vêm depois dela sobem uma
+posição e podem mudar de cor durante a revisão. Rejeitar só parte das sugestões
+não muda cores. Categorias já aceitas ou criadas mantêm a cor gravada.
+
 ## Aceite manual
 
 Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar

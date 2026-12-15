@@ -176,6 +176,18 @@ function rows<T>(
   }
 }
 
+function legendColor(
+  project: DialogoProject,
+  materialId: string,
+  categoryName: string,
+): string {
+  const entry = project
+    .getValidationQueue(materialId)
+    .legend.find((item) => item.categoryName === categoryName);
+  expect(entry).toBeDefined();
+  return entry!.colorHex.toUpperCase();
+}
+
 function walk(nodes: CategoryTreeNodeView[]): CategoryTreeNodeView[] {
   return nodes.flatMap((node) => [node, ...walk(node.children)]);
 }
@@ -709,9 +721,18 @@ describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
       .flatMap((unit) => unit.suggestions)
       .filter((suggestion) => suggestion.categoryName === rejectedCategory);
     expect(toReject.length).toBeGreaterThan(0);
+    const pendingColorBefore = legendColor(
+      project,
+      materialId,
+      'Experiência de cuidado',
+    );
     for (const suggestion of toReject) {
       project.rejectSuggestion(suggestion.suggestionId);
     }
+    // A proposta que continua pendente não muda de cor por causa da rejeição.
+    expect(legendColor(project, materialId, 'Experiência de cuidado')).toBe(
+      pendingColorBefore,
+    );
 
     project.createCategory({ name: 'Categoria X', originType: 'a_priori' });
     const [created] = rows<{ color_hex: string }>(
@@ -722,6 +743,51 @@ describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
     expect(created!.color_hex.toUpperCase()).toBe(
       CATEGORY_PALETTE[1]!.hex.toUpperCase(),
     );
+  });
+
+  it('rejeitar só parte das sugestões de uma Categoria não troca cores de Categorias pendentes', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    const suggestions = project
+      .getValidationQueue(materialId)
+      .units.flatMap((unit) => unit.suggestions);
+    const first = suggestions.filter(
+      (item) => item.categoryName === 'Experiência de cuidado',
+    );
+    const second = suggestions.filter(
+      (item) => item.categoryName === 'Organização do cuidado',
+    );
+    expect(first.length).toBeGreaterThan(1);
+    expect(second.length).toBeGreaterThan(0);
+
+    // Datas fixas: a primeira sugestão da 1ª Categoria é a mais antiga e as
+    // outras da 1ª Categoria ficam depois das da 2ª.
+    const db = openRawDatabase(project.filePath);
+    try {
+      const update = db.prepare('UPDATE ai_suggestions SET created_at = ? WHERE id = ?');
+      update.run('2026-01-01T00:00:01.000Z', first[0]!.suggestionId);
+      for (const item of second) {
+        update.run('2026-01-01T00:00:02.000Z', item.suggestionId);
+      }
+      for (const item of first.slice(1)) {
+        update.run('2026-01-01T00:00:03.000Z', item.suggestionId);
+      }
+    } finally {
+      db.close();
+    }
+
+    const colorsBefore = [
+      legendColor(project, materialId, 'Experiência de cuidado'),
+      legendColor(project, materialId, 'Organização do cuidado'),
+    ];
+    expect(colorsBefore[0]).not.toBe(colorsBefore[1]);
+
+    project.rejectSuggestion(first[0]!.suggestionId);
+
+    expect([
+      legendColor(project, materialId, 'Experiência de cuidado'),
+      legendColor(project, materialId, 'Organização do cuidado'),
+    ]).toEqual(colorsBefore);
   });
 
   it('usa mensagem própria ao criar um Código com nome repetido', async () => {

@@ -152,7 +152,9 @@ export function categoryColor(
 
 /**
  * Nomes de Categorias propostas pela IA, na ordem em que apareceram.
- * Propostas totalmente rejeitadas não seguram cor da paleta.
+ * Propostas totalmente rejeitadas não seguram cor da paleta, mas a ordem (e,
+ * portanto, a cor) vem de todas as sugestões, para que rejeitar só parte delas
+ * não troque cores de Categorias ainda pendentes.
  */
 function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
   const rows = db
@@ -160,8 +162,8 @@ function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
       `SELECT s.proposed_category_name AS name, MIN(s.created_at) AS first_at
        FROM ai_suggestions s
        WHERE s.project_id = ? AND trim(s.proposed_category_name) <> ''
-         AND s.decision_status <> 'rejeitada'
        GROUP BY s.proposed_category_name
+       HAVING SUM(s.decision_status <> 'rejeitada') > 0
        ORDER BY first_at ASC, s.proposed_category_name ASC`,
     )
     .all(projectId) as Array<{ name: string }>;
