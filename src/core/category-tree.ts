@@ -3,12 +3,20 @@ import { inTransaction } from './database';
 import { createId } from './ids';
 import { UserFacingError } from './errors';
 import { displayContextUnitId } from './context-units';
+import {
+  UNCATEGORIZED_COLOR,
+  categoryColor,
+  nextDisplayOrder,
+} from './validation';
 import type {
   CategoryEvidenceView,
   CategoryNodeDetailView,
   CategoryTreeNodeKind,
   CategoryTreeNodeView,
   CategoryTreeView,
+  CodeOriginType,
+  CreateCategoryRequest,
+  CreateCodeRequest,
   MergeCodesRequest,
   MoveCategoryNodeRequest,
   RenameCodeRequest,
@@ -301,7 +309,7 @@ function logTreeDecision(
   projectId: string,
   targetEntityType: 'code' | 'category',
   targetEntityId: string,
-  action: 'renomear' | 'reagrupar',
+  action: 'renomear' | 'reagrupar' | 'criar_manual',
   before: Record<string, unknown>,
   after: Record<string, unknown>,
 ): void {
@@ -321,11 +329,19 @@ function logTreeDecision(
   );
 }
 
-function translateTreeError(error: unknown): never {
+const DUPLICATE_CODE_ON_CREATE_MESSAGE =
+  'Já existe um Código com este nome neste projeto. Selecione-o na árvore em vez de criar outro.';
+
+function translateTreeError(error: unknown, duplicateCodeMessage?: string): never {
   if (error instanceof UserFacingError) {
     throw error;
   }
   const message = error instanceof Error ? error.message : String(error);
+  if (/categoria raiz duplicada/i.test(message)) {
+    throw new UserFacingError(
+      'Já existe uma Categoria principal com este nome neste projeto. Escolha outro nome ou reaproveite a Categoria existente.',
+    );
+  }
   if (/UNIQUE constraint failed: categories/i.test(message)) {
     throw new UserFacingError(
       'Já existe uma Subcategoria com este nome na Categoria de destino. Escolha outro nome ou outra Categoria.',
@@ -333,7 +349,8 @@ function translateTreeError(error: unknown): never {
   }
   if (/UNIQUE constraint failed: codes/i.test(message)) {
     throw new UserFacingError(
-      'Já existe um Código com este nome neste projeto. Use "Fundir Código…" para unir os dois.',
+      duplicateCodeMessage ??
+        'Já existe um Código com este nome neste projeto. Use "Fundir Código…" para unir os dois.',
     );
   }
   if (/subcategoria exige categoria raiz/i.test(message)) {
@@ -347,6 +364,144 @@ function translateTreeError(error: unknown): never {
     );
   }
   throw error;
+}
+
+function categoryOrigin(originType: CodeOriginType): 'indutiva' | 'a_priori' {
+  return originType === 'a_priori' ? 'a_priori' : 'indutiva';
+}
+
+/**
+ * Cria uma Categoria principal ou uma Subcategoria a priori diretamente na
+ * Gaveta da Árvore, sem depender de uma sugestão da IA.
+ */
+export function createCategory(
+  db: DatabaseSync,
+  projectId: string,
+  request: CreateCategoryRequest,
+): CategoryTreeView {
+  const name = String(request.name ?? '').trim();
+  if (!name) {
+    throw new UserFacingError('Informe o nome da Categoria antes de criar.');
+  }
+  const parentId = request.parentId
+    ? String(request.parentId).trim() || null
+    : null;
+  let parent: CategoryRow | null = null;
+  if (parentId) {
+    parent = readCategory(db, projectId, parentId);
+    if (parent.level !== 1) {
+      throw new UserFacingError(
+        'Uma Subcategoria só pode ficar dentro de uma Categoria principal (máximo de 2 níveis de Categoria).',
+      );
+    }
+  }
+  const origin = categoryOrigin(request.originType);
+  const level = parent ? 2 : 1;
+
+  try {
+    inTransaction(db, () => {
+      const categoryId = createId();
+      const color = parent
+        ? normalizeHex(parent.color_hex)
+        : categoryColor(db, projectId, name).hex;
+      db.prepare(
+        `INSERT INTO categories
+           (id, project_id, parent_id, level, name, definition, origin_type,
+            color_hex, display_order)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)`,
+      ).run(
+        categoryId,
+        projectId,
+        parent?.id ?? null,
+        level,
+        name,
+        origin,
+        color,
+        nextDisplayOrder(db, projectId, parent?.id ?? null),
+      );
+      logTreeDecision(
+        db,
+        projectId,
+        'category',
+        categoryId,
+        'criar_manual',
+        {},
+        {
+          origem: 'gaveta_arvore',
+          categoria_id: categoryId,
+          nome: name,
+          nivel: level,
+          categoria_pai_id: parent?.id ?? null,
+          categoria_pai_nome: parent?.name ?? null,
+          origem_metodologica: origin,
+        },
+      );
+    });
+  } catch (error) {
+    translateTreeError(error);
+  }
+
+  return getCategoryTree(db, projectId);
+}
+
+/**
+ * Cria um Código a priori diretamente na Gaveta da Árvore. A cor acompanha a
+ * Categoria escolhida; sem Categoria, o Código recebe o cinza padrão.
+ */
+export function createCode(
+  db: DatabaseSync,
+  projectId: string,
+  request: CreateCodeRequest,
+): CategoryTreeView {
+  const name = String(request.name ?? '').trim();
+  if (!name) {
+    throw new UserFacingError('Informe o nome do Código antes de criar.');
+  }
+  const categoryId = request.categoryId
+    ? String(request.categoryId).trim() || null
+    : null;
+  let category: CategoryRow | null = null;
+  if (categoryId) {
+    category = readCategory(db, projectId, categoryId);
+  }
+  const origin = request.originType === 'a_priori' ? 'a_priori' : 'indutivo';
+  const color = category
+    ? normalizeHex(category.color_hex)
+    : UNCATEGORIZED_COLOR.hex;
+
+  try {
+    inTransaction(db, () => {
+      const codeId = createId();
+      db.prepare(
+        `INSERT INTO codes
+           (id, project_id, category_id, name, description, origin_type,
+            color_hex)
+         VALUES (?, ?, ?, ?, '', ?, ?)`,
+      ).run(codeId, projectId, category?.id ?? null, name, origin, color);
+      logTreeDecision(
+        db,
+        projectId,
+        'code',
+        codeId,
+        'criar_manual',
+        {},
+        {
+          origem: 'gaveta_arvore',
+          codigo_id: codeId,
+          nome: name,
+          categoria_id: category?.id ?? null,
+          categoria_caminho: category
+            ? categoryPath(db, projectId, category)
+            : 'Sem categoria',
+          origem_metodologica: origin,
+        },
+      );
+    });
+  } catch (error) {
+    translateTreeError(error, DUPLICATE_CODE_ON_CREATE_MESSAGE);
+  }
+
+  return getCategoryTree(db, projectId);
 }
 
 /**

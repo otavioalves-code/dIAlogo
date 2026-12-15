@@ -751,3 +751,241 @@ describe('fila guiada de validação (etapa 5b)', () => {
     );
   });
 });
+
+describe('codificação manual direta (etapa 5b)', () => {
+  it('salva Unidade de Registro validada dentro da Unidade de Contexto', async () => {
+    const { project, units, materialText } = await importedProject();
+    const unit = units[0]!;
+    const startOffset = unit.startOffset;
+    const endOffset = Math.min(unit.startOffset + 14, unit.endOffset);
+    const expectedText = sliceCodePoints(materialText, startOffset, endOffset);
+
+    const queue = project.createManualCoding({
+      contextUnitId: unit.id,
+      startOffset,
+      endOffset,
+      codeName: 'Escuta manual',
+      categoryName: 'Categoria manual',
+      subcategoryName: 'Sub manual',
+      originType: 'a_priori',
+    });
+
+    expect(queue.units).toHaveLength(1);
+    const suggestion = queue.units[0]?.suggestions[0];
+    expect(suggestion).toMatchObject({
+      source: 'manual',
+      codeName: 'Escuta manual',
+      categoryName: 'Categoria manual',
+      subcategoryName: 'Sub manual',
+      startOffset,
+      endOffset,
+      verbatimText: expectedText,
+      reviewStatus: 'validada',
+      reviewStatusLabel: 'Validada',
+      decisionStatus: 'aceita',
+    });
+    expect(suggestion?.suggestionId).toMatch(/^manual:/);
+    expect(queue.counts).toEqual({
+      accepted: 0,
+      edited: 0,
+      rejected: 0,
+      pending: 0,
+      total: 0,
+    });
+    expect(queue.units[0]).toMatchObject({
+      reviewedCount: 1,
+      totalCount: 1,
+    });
+
+    const registration = rows<{
+      created_by: string;
+      review_status: string;
+      start_offset: number;
+      end_offset: number;
+      verbatim_text: string;
+    }>(
+      project.filePath,
+      `SELECT created_by, review_status, start_offset, end_offset,
+              verbatim_text
+       FROM registration_units`,
+    );
+    expect(registration).toEqual([
+      {
+        created_by: 'pesquisador',
+        review_status: 'validada',
+        start_offset: startOffset,
+        end_offset: endOffset,
+        verbatim_text: expectedText,
+      },
+    ]);
+
+    const links = rows<{
+      validation_source: string;
+      source_suggestion_id: string | null;
+    }>(
+      project.filePath,
+      'SELECT validation_source, source_suggestion_id FROM unit_codes',
+    );
+    expect(links).toEqual([
+      {
+        validation_source: 'manual_pesquisador',
+        source_suggestion_id: null,
+      },
+    ]);
+
+    const categories = rows<{
+      name: string;
+      level: number;
+      origin_type: string;
+    }>(
+      project.filePath,
+      'SELECT name, level, origin_type FROM categories ORDER BY level ASC, name ASC',
+    );
+    expect(categories).toEqual([
+      { name: 'Categoria manual', level: 1, origin_type: 'a_priori' },
+      { name: 'Sub manual', level: 2, origin_type: 'a_priori' },
+    ]);
+
+    const codes = rows<{ name: string; origin_type: string }>(
+      project.filePath,
+      'SELECT name, origin_type FROM codes',
+    );
+    expect(codes).toEqual([
+      { name: 'Escuta manual', origin_type: 'a_priori' },
+    ]);
+
+    const audit = rows<{
+      action_type: string;
+      target_entity_type: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT action_type, target_entity_type, after_state_json
+       FROM researcher_decisions_log`,
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      action_type: 'criar_manual',
+      target_entity_type: 'registration_unit',
+    });
+    expect(JSON.parse(audit[0]!.after_state_json)).toMatchObject({
+      origem: 'tela_validacao',
+      unidade_contexto_id: unit.id,
+      recorte: { inicio: startOffset, fim: endOffset, texto: expectedText },
+      codigo: 'Escuta manual',
+      validacao: 'manual_pesquisador',
+      criado_por: 'pesquisador',
+    });
+  });
+
+  it('dá cores diferentes a Categorias novas criadas manualmente', async () => {
+    const { project, units } = await importedProject();
+    const unit = units[0]!;
+    const end = Math.min(unit.startOffset + 6, unit.endOffset);
+    for (const [index, categoryName] of ['Manual A', 'Manual B'].entries()) {
+      project.createManualCoding({
+        contextUnitId: unit.id,
+        startOffset: unit.startOffset,
+        endOffset: end,
+        codeName: `Código manual ${index}`,
+        categoryName,
+        subcategoryName: '',
+        originType: 'a_priori',
+      });
+    }
+    const colors = rows<{ name: string; color_hex: string }>(
+      project.filePath,
+      `SELECT name, color_hex FROM categories
+       WHERE level = 1 ORDER BY name ASC`,
+    );
+    expect(colors).toHaveLength(2);
+    expect(colors[0]!.color_hex).not.toBe(colors[1]!.color_hex);
+  });
+
+  it('reaproveita um Código existente sem duplicar Categoria', async () => {
+    const { project, units } = await importedProject();
+    const firstUnit = units[0]!;
+    project.createManualCoding({
+      contextUnitId: firstUnit.id,
+      startOffset: firstUnit.startOffset,
+      endOffset: Math.min(firstUnit.startOffset + 8, firstUnit.endOffset),
+      codeName: 'Código reaproveitado',
+      categoryName: 'Categoria única',
+      originType: 'indutivo',
+    });
+    const code = project
+      .getCategoryTree()
+      .categories.flatMap((category) => category.children)
+      .find((node) => node.kind === 'code' && node.name === 'Código reaproveitado');
+    if (!code) {
+      throw new Error('Código manual não encontrado na árvore');
+    }
+
+    const secondUnit = units[1]!;
+    project.createManualCoding({
+      contextUnitId: secondUnit.id,
+      startOffset: secondUnit.startOffset,
+      endOffset: Math.min(secondUnit.startOffset + 8, secondUnit.endOffset),
+      codeId: code.id,
+    });
+
+    const tree = project.getCategoryTree();
+    const codeAfterMerge = tree.categories
+      .flatMap((category) => category.children)
+      .find((node) => node.id === code.id);
+    expect(codeAfterMerge?.validatedCount).toBe(2);
+    expect(
+      rows(project.filePath, 'SELECT name FROM categories ORDER BY name ASC'),
+    ).toEqual([{ name: 'Categoria única' }]);
+    expect(
+      rows<{ total: number }>(
+        project.filePath,
+        'SELECT COUNT(*) AS total FROM codes WHERE name = ?',
+        'Código reaproveitado',
+      )[0]?.total,
+    ).toBe(1);
+    expect(
+      rows<{ total: number }>(
+        project.filePath,
+        'SELECT COUNT(*) AS total FROM unit_codes',
+      )[0]?.total,
+    ).toBe(2);
+  });
+
+  it('recusa recorte para fora da Unidade de Contexto e desfaz tudo', async () => {
+    const { project, units } = await importedProject();
+    const first = units[0]!;
+    expect(() =>
+      project.createManualCoding({
+        contextUnitId: first.id,
+        startOffset: first.startOffset,
+        endOffset: first.endOffset + 1,
+        codeName: 'Fora da unidade',
+        categoryName: 'Categoria indevida',
+        originType: 'indutivo',
+      }),
+    ).toThrow(/ultrapassa os limites da Unidade de Contexto/i);
+
+    const second = units[1]!;
+    expect(() =>
+      project.createManualCoding({
+        contextUnitId: second.id,
+        startOffset: second.startOffset - 1,
+        endOffset: second.startOffset + 3,
+        codeName: 'Fora da unidade',
+        categoryName: 'Categoria indevida',
+        originType: 'indutivo',
+      }),
+    ).toThrow(/ultrapassa os limites da Unidade de Contexto/i);
+
+    expect(
+      rows(project.filePath, 'SELECT * FROM registration_units'),
+    ).toEqual([]);
+    expect(rows(project.filePath, 'SELECT * FROM unit_codes')).toEqual([]);
+    expect(rows(project.filePath, 'SELECT * FROM codes')).toEqual([]);
+    expect(rows(project.filePath, 'SELECT * FROM categories')).toEqual([]);
+    expect(
+      rows(project.filePath, 'SELECT * FROM researcher_decisions_log'),
+    ).toEqual([]);
+  });
+});

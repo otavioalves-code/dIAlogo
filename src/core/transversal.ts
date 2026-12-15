@@ -467,9 +467,65 @@ export function discardQuarantineItem(
   return toQuarantineEntryView(updated);
 }
 
+const METHODOLOGICAL_ORIGIN_LABELS: Record<string, string> = {
+  a_priori: 'a priori',
+  indutiva: 'indutiva',
+  indutivo: 'indutivo',
+};
+
+/**
+ * Resumo legível dos registros criados pela Gaveta da Árvore (Categoria,
+ * Subcategoria ou Código), que gravam `nome` e `nivel` em vez dos campos da
+ * fila de validação.
+ */
+function summarizeTreeDrawerState(state: Record<string, unknown>): string | null {
+  const name = typeof state.nome === 'string' ? state.nome.trim() : '';
+  if (!name) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (typeof state.nivel === 'number') {
+    const parentName =
+      typeof state.categoria_pai_nome === 'string'
+        ? state.categoria_pai_nome.trim()
+        : '';
+    parts.push(
+      state.nivel === 2
+        ? parentName
+          ? `Subcategoria "${name}" (em ${parentName})`
+          : `Subcategoria "${name}"`
+        : `Categoria principal "${name}"`,
+    );
+  } else {
+    const path =
+      typeof state.categoria_caminho === 'string'
+        ? state.categoria_caminho.trim()
+        : '';
+    parts.push(path ? `Código "${name}" (${path})` : `Código "${name}"`);
+  }
+  const origin =
+    typeof state.origem_metodologica === 'string'
+      ? METHODOLOGICAL_ORIGIN_LABELS[state.origem_metodologica] ??
+        state.origem_metodologica
+      : '';
+  if (origin) {
+    parts.push(`origem: ${origin}`);
+  }
+  return parts.join(' · ');
+}
+
 function summarizeState(state: Record<string, unknown> | null): string {
   if (!state) {
     return 'Sem detalhes registrados.';
+  }
+  if (Object.keys(state).length === 0) {
+    return 'Ainda não existia.';
+  }
+  if (state.origem === 'gaveta_arvore') {
+    const treeSummary = summarizeTreeDrawerState(state);
+    if (treeSummary) {
+      return treeSummary;
+    }
   }
 
   const parts: string[] = [];
@@ -537,6 +593,14 @@ function actionLabelFor(
     if (actionType === 'rejeitar_sugestao') {
       return 'Descarte na Bandeja de Atenção';
     }
+  }
+  if (actionType === 'criar_manual' && after?.origem === 'gaveta_arvore') {
+    if (typeof after.nivel === 'number') {
+      return after.nivel === 2
+        ? 'Subcategoria criada na Gaveta da Árvore'
+        : 'Categoria criada na Gaveta da Árvore';
+    }
+    return 'Código criado na Gaveta da Árvore';
   }
   return ACTION_TYPE_LABELS[actionType] ?? actionType;
 }

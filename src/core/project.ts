@@ -22,6 +22,7 @@ import {
 } from './ai-generation';
 import {
   acceptSuggestion,
+  createManualCoding,
   editSuggestion,
   getValidationQueue,
   rejectSuggestion,
@@ -33,6 +34,8 @@ import {
   listQuarantineEntries,
 } from './transversal';
 import {
+  createCategory,
+  createCode,
   getCategoryNodeEvidence,
   getCategoryTree,
   mergeCodes,
@@ -47,6 +50,9 @@ import type {
   CategoryNodeDetailView,
   CategoryTreeView,
   ContextUnitView,
+  CreateCategoryRequest,
+  CreateCodeRequest,
+  CreateManualCodingRequest,
   CreateProjectRequest,
   EditSuggestionRequest,
   GenerateSuggestionsRequest,
@@ -467,8 +473,20 @@ export class DialogoProject {
     return rejectSuggestion(this.db, this.projectId, suggestionId);
   }
 
+  createManualCoding(request: CreateManualCodingRequest): ValidationQueueView {
+    return createManualCoding(this.db, this.projectId, request);
+  }
+
   getCategoryTree(): CategoryTreeView {
     return getCategoryTree(this.db, this.projectId);
+  }
+
+  createCategory(request: CreateCategoryRequest): CategoryTreeView {
+    return createCategory(this.db, this.projectId, request);
+  }
+
+  createCode(request: CreateCodeRequest): CategoryTreeView {
+    return createCode(this.db, this.projectId, request);
   }
 
   getCategoryNodeEvidence(nodeId: string): CategoryNodeDetailView {

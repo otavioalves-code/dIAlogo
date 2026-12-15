@@ -83,7 +83,19 @@ npm start
     explicação em linguagem simples. **Rejeitar** remove o grifo e não cria
     vínculo com Código. Toda decisão fica na trilha de auditoria do
     `.dialogo.sqlite`.
-12. A **árvore de categorias (etapa 6)** fica sempre visível no projeto e mostra
+12. Para codificar algo que a IA não sugeriu, use **+ Codificar manualmente
+    este contexto**: selecione com o mouse um trecho dentro da Unidade de
+    Contexto em foco (recortes que saem dela são bloqueados), informe o Código e,
+    se quiser, a Categoria/Subcategoria. O trecho é salvo já validado, ligado ao
+    Código e registrado na trilha de auditoria. Categorias novas recebem a
+    próxima cor livre da paleta, a mesma regra usada pela gaveta.
+13. **Abrir árvore de categorias** mostra a **Gaveta da árvore** ao lado da fila,
+    sem perder a Unidade de Contexto em revisão. Nela é possível buscar pelo
+    nome, criar **+ Nova categoria**, **+ Nova subcategoria** (no máximo dois
+    níveis) ou **+ Novo código a priori**, e usar **Usar esta categoria** para
+    preencher o cartão ou o formulário manual. Cada criação aparece na trilha de
+    auditoria com o nome e o nível do item. **Fechar (Esc)** recolhe a gaveta.
+14. A **árvore de categorias (etapa 6)** fica sempre visível no projeto e mostra
     **Categoria > Subcategoria > Código**, com no máximo dois níveis de Categoria.
     Códigos ainda sem Categoria aparecem em uma lista própria, e as contagens
     consideram somente Unidades de Registro validadas. Clique em qualquer nó para
@@ -207,12 +219,25 @@ tests/
 Incluído: etapas 1 a 6 (projeto, importação, recortes manuais, geração de
 sugestões com IA, quarentena, resumo da geração, fila guiada de validação com
 persistência, árvore de categorias com inspeção de trechos, movimentação,
-renomeação e fusão de Códigos) e telas transversais (Bandeja de Atenção
-completa com comparação lado a lado, `Ver no texto`, ajuste manual validado e
-descarte auditável, além da Trilha de Auditoria cronológica).
+renomeação e fusão de Códigos), codificação manual direta na fila guiada e
+Gaveta da árvore com busca e criação de Categorias, Subcategorias e Códigos a
+priori (issue #12), e telas transversais (Bandeja de Atenção completa com
+comparação lado a lado, `Ver no texto`, ajuste manual validado e descarte
+auditável, além da Trilha de Auditoria cronológica).
 
-Fora desta entrega: codificação manual direta na fila e gaveta da árvore
-(issue #12), trava de privacidade e exportação (issue #15).
+Fora desta entrega: trava de privacidade e exportação (issue #15).
+
+Limitação conhecida (issue #12): a fila guiada só lista Unidades de Contexto que
+têm sugestão da IA ou codificação manual já gravada. Uma Unidade de Contexto que
+a IA ignorou por completo não aparece na fila, então o botão
+`+ Codificar manualmente este contexto` não a alcança. Fica como melhoria futura.
+
+Limitação conhecida (issue #12): as cores das Categorias propostas pela IA e
+ainda pendentes seguem a ordem em que aparecem. Se você rejeitar todas as
+sugestões de uma Categoria proposta, ou editar a sugestão mais antiga de uma
+Categoria proposta para outra Categoria, as pendentes podem mudar de cor durante
+a revisão (as que vêm depois sobem uma posição ou trocam de lugar). Rejeitar só
+parte das sugestões não muda cores. Categorias já aceitas ou criadas mantêm a cor gravada.
 
 ## Aceite manual
 
@@ -220,7 +245,8 @@ Além dos testes automatizados, o aceite final exige abrir o aplicativo, criar
 um projeto sintético, importar `.txt` e `.docx`, ajustar recortes, gerar
 sugestões com o simulador (ou um provedor real, se houver chave), conferir o
 resumo 5a e a lista de trechos em atenção, percorrer a fila guiada aceitando,
-editando e rejeitando sugestões, reabrir um cartão pelo grifo, abrir a árvore de
+editando e rejeitando sugestões, codificar manualmente um trecho, criar e usar
+Categorias e Códigos pela Gaveta da árvore, reabrir um cartão pelo grifo, abrir a árvore de
 categorias, inspecionar trechos, arrastar ou mover um Código, renomear e fundir
 Códigos e reabrir o arquivo `.dialogo.sqlite` para conferir decisões, vínculos e
 auditoria.

@@ -1586,6 +1586,846 @@ describe('janela Electron ponta a ponta', () => {
     }
   });
 
+  it('codifica manualmente dentro e fora dos limites e usa a Gaveta com busca, criação a priori e Esc', async () => {
+    const manualDirectory = tempDir('dialogo-e2e-manual-');
+    const manualUserData = tempDir('dialogo-e2e-manual-userdata-');
+    const manualProjectFile = newProjectFile(
+      manualDirectory,
+      'codificacao-manual-gaveta',
+    );
+    const formCategory = 'Categoria do formulário E2E';
+    const formSubcategory = 'Subcategoria do formulário E2E';
+    const formCode = 'Código manual E2E';
+    const outsideCode = 'Código fora dos limites E2E';
+    const drawerCategory = 'Categoria E2E Gaveta';
+    const drawerSubcategory = 'Subcategoria E2E Gaveta';
+    const drawerCode = 'Código a priori E2E';
+    const linkedCode = 'Código vinculado E2E';
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: manualUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      await page.getByTestId('project-path').fill(manualProjectFile);
+      await page.getByTestId('project-title').fill('Codificação manual E2E');
+      await page.getByTestId('project-objective').fill('Objetivo fictício.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista fictícia');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+
+      await page.waitForFunction(
+        () =>
+          Array.from(
+            document.querySelectorAll('[data-testid="generation-material"] option'),
+          ).some(
+            (option) => option.textContent?.includes('E01_SINTETICO') === true,
+          ),
+      );
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-manual');
+      await page
+        .getByTestId('ai-base-url')
+        .fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('1');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      expect(await page.getByTestId('summary-quarantine').textContent()).toBe('0');
+
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+      expect(await page.getByTestId('validation-context').count()).toBe(3);
+
+      // Codificação manual dentro dos limites da Unidade de Contexto em foco.
+      await page.getByTestId('validation-manual-open').click();
+      await page.waitForSelector('[data-testid="validation-manual-form"]', {
+        state: 'visible',
+      });
+      const selection = await page.evaluate(() => {
+        const unit = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        const textSpan = unit?.querySelector<HTMLElement>('[data-unit-text]');
+        if (!unit || !textSpan) {
+          throw new Error('Texto da Unidade em foco não encontrado');
+        }
+        const walker = document.createTreeWalker(textSpan, NodeFilter.SHOW_TEXT);
+        const node = walker.nextNode();
+        if (!node || !node.textContent) {
+          throw new Error('Nó de texto da Unidade não encontrado');
+        }
+        const length = Math.min(10, node.textContent.length);
+        const range = document.createRange();
+        range.setStart(node, 0);
+        range.setEnd(node, length);
+        const selected = window.getSelection();
+        selected?.removeAllRanges();
+        selected?.addRange(range);
+        textSpan.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return {
+          text: node.textContent.slice(0, length),
+          unitStart: Number(textSpan.dataset.start),
+        };
+      });
+      expect(selection.text.length).toBeGreaterThan(0);
+      await page.waitForFunction(
+        (expected) =>
+          document
+            .querySelector('[data-testid="validation-manual-preview"]')
+            ?.textContent?.includes(expected) === true,
+        selection.text,
+      );
+
+      await page.getByTestId('validation-manual-code-name').fill(formCode);
+      await page.getByTestId('validation-manual-category').fill(formCategory);
+      await page.getByTestId('validation-manual-subcategory').fill(formSubcategory);
+      await page.getByTestId('validation-manual-origin').selectOption('indutivo');
+      await page.getByTestId('validation-manual-save').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-message"]')
+            ?.textContent?.includes('Codificação manual salva') === true,
+      );
+
+      const manualCard = page
+        .locator('[data-testid="validation-card"][data-source="manual"]')
+        .filter({ hasText: formCode });
+      expect(await manualCard.count()).toBe(1);
+      expect(
+        await manualCard.getByTestId('validation-card-status').textContent(),
+      ).toBe('Validada');
+      expect(
+        await manualCard.getByTestId('validation-card-source').textContent(),
+      ).toBe('Manual do pesquisador');
+      expect(
+        await manualCard.getByTestId('validation-card-category').textContent(),
+      ).toBe(`${formCategory} > ${formSubcategory}`);
+      expect(
+        await manualCard.getByTestId('validation-accept').count(),
+      ).toBe(0);
+      expect(await manualCard.getByTestId('validation-edit').count()).toBe(0);
+      expect(await manualCard.getByTestId('validation-reject').count()).toBe(0);
+      expect(
+        await page.locator('[data-testid="validation-highlight"].is-manual').count(),
+      ).toBeGreaterThan(0);
+      expect(
+        await page
+          .locator('[data-testid="validation-highlight"].is-manual')
+          .first()
+          .evaluate((element) => getComputedStyle(element).textDecorationStyle),
+      ).toBe('solid');
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+
+      const savedQueue = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const workspace = await api.getWorkspace();
+        if (!workspace.ok) {
+          throw new Error(workspace.message);
+        }
+        const material = workspace.value?.materials.find(
+          (item) => item.externalCode === 'E01_SINTETICO',
+        );
+        if (!material) {
+          throw new Error('Material sintético não encontrado');
+        }
+        const queue = await api.getValidationQueue(material.id);
+        if (!queue.ok) {
+          throw new Error(queue.message);
+        }
+        const suggestion = queue.value.units
+          .flatMap((unit) => unit.suggestions)
+          .find((item) => item.source === 'manual');
+        return suggestion
+          ? {
+              source: suggestion.source,
+              reviewStatus: suggestion.reviewStatus,
+              decisionStatus: suggestion.decisionStatus,
+              codeName: suggestion.codeName,
+              categoryName: suggestion.categoryName,
+              subcategoryName: suggestion.subcategoryName,
+            }
+          : null;
+      });
+      expect(savedQueue).toEqual({
+        source: 'manual',
+        reviewStatus: 'validada',
+        decisionStatus: 'aceita',
+        codeName: formCode,
+        categoryName: formCategory,
+        subcategoryName: formSubcategory,
+      });
+
+      // Recorte que atravessa a borda da Unidade em foco: o SQLite rejeita e a
+      // transação inteira é revertida.
+      await page.evaluate(() => {
+        window.getSelection()?.removeAllRanges();
+      });
+      await page.getByTestId('validation-manual-open').click();
+      const outOfBounds = await page.evaluate(() => {
+        const focus = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        const next = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-position="next"]',
+        );
+        const focusText = focus?.querySelector<HTMLElement>('[data-unit-text]');
+        const nextText = next?.querySelector<HTMLElement>('[data-unit-text]');
+        if (!focus || !next || !focusText || !nextText) {
+          throw new Error('Unidades vizinhas não encontradas');
+        }
+        const firstTextNode = (root: HTMLElement): Node | null => {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node && !node.textContent?.trim()) {
+            node = walker.nextNode();
+          }
+          return node;
+        };
+        const startNode = firstTextNode(focusText);
+        const endNode = firstTextNode(nextText);
+        if (!startNode || !endNode || !endNode.textContent) {
+          throw new Error('Texto das Unidades vizinhas não encontrado');
+        }
+        const range = document.createRange();
+        range.setStart(startNode, 0);
+        range.setEnd(endNode, Math.min(4, endNode.textContent.length));
+        const selected = window.getSelection();
+        selected?.removeAllRanges();
+        selected?.addRange(range);
+        focusText.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return {
+          focusEnd: Number(focus.dataset.endOffset),
+          nextStart: Number(next.dataset.startOffset),
+        };
+      });
+      expect(outOfBounds.nextStart).toBe(outOfBounds.focusEnd);
+
+      await page.getByTestId('validation-manual-code-name').fill(outsideCode);
+      await page.getByTestId('validation-manual-save').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-message"]')
+            ?.textContent?.includes(
+              'ultrapassa os limites da Unidade de Contexto',
+            ) === true,
+      );
+      expect(await page.getByTestId('validation-manual-form').isVisible()).toBe(
+        true,
+      );
+      const manualCountAfterFailure = await page.evaluate(async () => {
+        const api = window.dialogo;
+        if (!api) {
+          throw new Error('Bridge indisponível');
+        }
+        const workspace = await api.getWorkspace();
+        if (!workspace.ok) {
+          throw new Error(workspace.message);
+        }
+        const material = workspace.value?.materials.find(
+          (item) => item.externalCode === 'E01_SINTETICO',
+        );
+        if (!material) {
+          throw new Error('Material sintético não encontrado');
+        }
+        const queue = await api.getValidationQueue(material.id);
+        if (!queue.ok) {
+          throw new Error(queue.message);
+        }
+        return queue.value.units
+          .flatMap((unit) => unit.suggestions)
+          .filter((item) => item.source === 'manual').length;
+      });
+      expect(manualCountAfterFailure).toBe(1);
+      await page.getByTestId('validation-manual-cancel').click();
+      await page.evaluate(() => {
+        window.getSelection()?.removeAllRanges();
+      });
+
+      // Gaveta sobre a coluna de cartões: busca, criação a priori e uso da
+      // Categoria no formulário manual aberto.
+      await page.getByTestId('validation-manual-open').click();
+      const focusUnitId = await page
+        .locator('[data-testid="validation-context"][data-focus="true"]')
+        .getAttribute('data-unit-id');
+      const unitExcerpt = await page
+        .locator(
+          '[data-testid="validation-context"][data-focus="true"] [data-unit-text]',
+        )
+        .textContent();
+      const unitBounds = await page.evaluate(() => {
+        const unit = document.querySelector<HTMLElement>(
+          '[data-testid="validation-context"][data-focus="true"]',
+        );
+        if (!unit) {
+          throw new Error('Unidade em foco não encontrada');
+        }
+        return {
+          start: Number(unit.dataset.startOffset),
+          end: Number(unit.dataset.endOffset),
+        };
+      });
+      await page.getByTestId('validation-manual-drawer-open').click();
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'visible',
+      });
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+
+      await page.getByTestId('validation-drawer-new-category').click();
+      await page.getByTestId('validation-drawer-create-name').fill(drawerCategory);
+      await page.getByTestId('validation-drawer-create-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-drawer-message"]')
+            ?.textContent?.includes('Categoria principal criada') === true,
+      );
+
+      await page.getByTestId('validation-drawer-new-subcategory').click();
+      await page
+        .getByTestId('validation-drawer-create-parent')
+        .selectOption({ label: drawerCategory });
+      await page
+        .getByTestId('validation-drawer-create-name')
+        .fill(drawerSubcategory);
+      await page.getByTestId('validation-drawer-create-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-drawer-message"]')
+            ?.textContent?.includes('Subcategoria criada como a priori') === true,
+      );
+
+      await page.getByTestId('validation-drawer-new-code').click();
+      await page
+        .getByTestId('validation-drawer-create-parent')
+        .selectOption({ label: `${drawerCategory} > ${drawerSubcategory}` });
+      await page.getByTestId('validation-drawer-create-name').fill(drawerCode);
+      await page.getByTestId('validation-drawer-create-confirm').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-drawer-message"]')
+            ?.textContent?.includes('Código a priori criado') === true,
+      );
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          6,
+      );
+
+      const drawerNames = async (): Promise<string[]> =>
+        page
+          .locator('[data-testid="drawer-tree-node-name"]')
+          .allTextContents();
+      expect(await drawerNames()).toEqual([
+        formCategory,
+        formSubcategory,
+        formCode,
+        drawerCategory,
+        drawerSubcategory,
+        drawerCode,
+      ]);
+
+      await page.getByTestId('validation-drawer-search').fill('subcategoria e2e');
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          2,
+      );
+      expect(await drawerNames()).toEqual([drawerCategory, drawerSubcategory]);
+
+      await page
+        .getByTestId('validation-drawer-search')
+        .fill('codigo a priori');
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          3,
+      );
+      expect(await drawerNames()).toEqual([
+        drawerCategory,
+        drawerSubcategory,
+        drawerCode,
+      ]);
+
+      await page
+        .getByTestId('validation-drawer-search')
+        .fill('resultado inexistente e2e');
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-drawer-tree"]')
+            ?.textContent?.includes(
+              'Nenhuma Categoria, Subcategoria ou Código corresponde à busca.',
+            ) === true,
+      );
+      expect(await page.locator('[data-testid="drawer-tree-node"]').count()).toBe(
+        0,
+      );
+
+      await page.getByTestId('validation-drawer-search').fill('');
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          6,
+      );
+      await page
+        .locator('[data-testid="drawer-tree-node"][data-node-kind="subcategory"]')
+        .filter({ hasText: drawerSubcategory })
+        .getByTestId('drawer-tree-select')
+        .first()
+        .click();
+      expect(
+        await page.getByTestId('validation-drawer-selection').textContent(),
+      ).toContain(`${drawerCategory} > ${drawerSubcategory}`);
+      await page.getByTestId('validation-drawer-use').click();
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'hidden',
+      });
+      expect(
+        await page.getByTestId('validation-manual-category').inputValue(),
+      ).toBe(drawerCategory);
+      expect(
+        await page.getByTestId('validation-manual-subcategory').inputValue(),
+      ).toBe(drawerSubcategory);
+
+      await page.getByTestId('validation-manual-code-name').fill(linkedCode);
+      await page.getByTestId('validation-manual-origin').selectOption('a_priori');
+      await page.getByTestId('validation-manual-save').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="validation-message"]')
+            ?.textContent?.includes('Codificação manual salva') === true,
+      );
+      const linkedCard = page
+        .locator('[data-testid="validation-card"][data-source="manual"]')
+        .filter({ hasText: linkedCode });
+      expect(
+        await linkedCard.getByTestId('validation-card-category').textContent(),
+      ).toBe(`${drawerCategory} > ${drawerSubcategory}`);
+
+      // Reabre a Gaveta para conferir as contagens validadas atualizadas e
+      // fechá-la com Esc, mantendo a mesma Unidade de Contexto em foco.
+      await page.getByTestId('validation-drawer-open').click();
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('validation-drawer-search').fill('subcategoria e2e');
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          2,
+      );
+      const counts = await page
+        .locator('[data-testid="drawer-tree-node"]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            name: node.getAttribute('data-node-name'),
+            count: node.getAttribute('data-validated-count'),
+          })),
+        );
+      expect(counts).toEqual([
+        { name: drawerCategory, count: '1' },
+        { name: drawerSubcategory, count: '1' },
+      ]);
+      await page.getByTestId('validation-drawer-search').fill('codigo vinculado');
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-testid="drawer-tree-node"]').length ===
+          3,
+      );
+      expect(
+        await page
+          .locator('[data-testid="drawer-tree-node"][data-node-kind="code"]')
+          .getAttribute('data-validated-count'),
+      ).toBe('1');
+
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'hidden',
+      });
+      expect(
+        await page
+          .locator('[data-testid="validation-context"][data-focus="true"]')
+          .getAttribute('data-unit-id'),
+      ).toBe(focusUnitId);
+      expect(await page.getByTestId('validation-step').textContent()).toBe(
+        'Unidade de Contexto 1 de 3',
+      );
+
+      await app.close();
+      app = null;
+
+      const db = openRawDatabase(manualProjectFile);
+      try {
+        const material = db
+          .prepare(
+            `SELECT id, project_id FROM research_materials
+             WHERE external_code = ?`,
+          )
+          .get('E01_SINTETICO') as
+          | { id: string; project_id: string }
+          | undefined;
+        if (!material) {
+          throw new Error('Material E01_SINTETICO não persistido');
+        }
+
+        const manualRows = db
+          .prepare(
+            `SELECT ru.id, ru.start_offset, ru.end_offset, ru.verbatim_text,
+                    ru.created_by, ru.review_status, cu.sequence_num,
+                    c.name AS code_name, uc.validation_source,
+                    cat.name AS category_name, cat.level AS category_level,
+                    parent.name AS parent_name
+             FROM registration_units ru
+             JOIN context_units cu ON cu.id = ru.context_unit_id
+             JOIN unit_codes uc ON uc.registration_unit_id = ru.id
+             JOIN codes c ON c.id = uc.code_id
+             LEFT JOIN categories cat ON cat.id = c.category_id
+             LEFT JOIN categories parent ON parent.id = cat.parent_id
+             WHERE ru.created_by = 'pesquisador'
+               AND cu.research_material_id = ?
+             ORDER BY ru.created_at ASC, ru.id ASC`,
+          )
+          .all(material.id) as Array<{
+          id: string;
+          start_offset: number;
+          end_offset: number;
+          verbatim_text: string;
+          created_by: string;
+          review_status: string;
+          sequence_num: number;
+          code_name: string;
+          validation_source: string;
+          category_name: string;
+          category_level: number;
+          parent_name: string;
+        }>;
+        expect(manualRows).toHaveLength(2);
+        const manualByCode = new Map(
+          manualRows.map((row) => [row.code_name, row]),
+        );
+
+        expect(manualByCode.get(formCode)).toMatchObject({
+          start_offset: selection.unitStart,
+          end_offset: selection.unitStart + countCodePoints(selection.text),
+          verbatim_text: selection.text,
+          created_by: 'pesquisador',
+          review_status: 'validada',
+          sequence_num: 1,
+          validation_source: 'manual_pesquisador',
+          category_name: formSubcategory,
+          category_level: 2,
+          parent_name: formCategory,
+        });
+        expect(manualByCode.get(linkedCode)).toMatchObject({
+          start_offset: unitBounds.start,
+          end_offset: unitBounds.end,
+          verbatim_text: unitExcerpt,
+          created_by: 'pesquisador',
+          review_status: 'validada',
+          sequence_num: 1,
+          validation_source: 'manual_pesquisador',
+          category_name: drawerSubcategory,
+          category_level: 2,
+          parent_name: drawerCategory,
+        });
+        expect(manualByCode.has(outsideCode)).toBe(false);
+
+        const categories = db
+          .prepare(
+            `SELECT id, name, level, origin_type, parent_id
+             FROM categories WHERE project_id = ?
+             ORDER BY level ASC, name ASC`,
+          )
+          .all(material.project_id) as Array<{
+          id: string;
+          name: string;
+          level: number;
+          origin_type: string;
+          parent_id: string | null;
+        }>;
+        const categoriesByName = new Map(
+          categories.map((category) => [category.name, category]),
+        );
+        expect(categoriesByName.get(formCategory)).toMatchObject({
+          level: 1,
+          origin_type: 'indutiva',
+          parent_id: null,
+        });
+        expect(categoriesByName.get(formSubcategory)).toMatchObject({
+          level: 2,
+          origin_type: 'indutiva',
+          parent_id: categoriesByName.get(formCategory)?.id,
+        });
+        expect(categoriesByName.get(drawerCategory)).toMatchObject({
+          level: 1,
+          origin_type: 'a_priori',
+          parent_id: null,
+        });
+        expect(categoriesByName.get(drawerSubcategory)).toMatchObject({
+          level: 2,
+          origin_type: 'a_priori',
+          parent_id: categoriesByName.get(drawerCategory)?.id,
+        });
+
+        const codes = db
+          .prepare(
+            `SELECT name, origin_type, category_id
+             FROM codes WHERE project_id = ? ORDER BY name ASC`,
+          )
+          .all(material.project_id) as Array<{
+          name: string;
+          origin_type: string;
+          category_id: string | null;
+        }>;
+        const codesByName = new Map(codes.map((code) => [code.name, code]));
+        expect(codesByName.get(formCode)).toMatchObject({
+          origin_type: 'indutivo',
+          category_id: categoriesByName.get(formSubcategory)?.id,
+        });
+        expect(codesByName.get(drawerCode)).toMatchObject({
+          origin_type: 'a_priori',
+          category_id: categoriesByName.get(drawerSubcategory)?.id,
+        });
+        expect(codesByName.get(linkedCode)).toMatchObject({
+          origin_type: 'a_priori',
+          category_id: categoriesByName.get(drawerSubcategory)?.id,
+        });
+
+        const audit = db
+          .prepare(
+            `SELECT action_type, target_entity_type, after_state_json
+             FROM researcher_decisions_log ORDER BY rowid ASC`,
+          )
+          .all() as Array<{
+          action_type: string;
+          target_entity_type: string;
+          after_state_json: string;
+        }>;
+        expect(audit.map((row) => row.action_type)).toEqual([
+          'criar_manual',
+          'criar_manual',
+          'criar_manual',
+          'criar_manual',
+          'criar_manual',
+        ]);
+        const states = audit.map((row) => JSON.parse(row.after_state_json));
+        expect(
+          states.filter((state) => state.origem === 'tela_validacao'),
+        ).toHaveLength(2);
+        expect(
+          states.filter((state) => state.origem === 'gaveta_arvore'),
+        ).toHaveLength(3);
+        expect(states[0]).toMatchObject({
+          origem: 'tela_validacao',
+          codigo: formCode,
+          categoria: formCategory,
+          subcategoria: formSubcategory,
+          validacao: 'manual_pesquisador',
+          criado_por: 'pesquisador',
+          recorte: { texto: selection.text },
+        });
+      } finally {
+        db.close();
+      }
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(manualDirectory, { recursive: true, force: true });
+      rmSync(manualUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('Gaveta no formulário manual: escolher Código nos dois modos e Esc com diálogo aberto', async () => {
+    const gavetaDirectory = tempDir('dialogo-e2e-gaveta-modos-');
+    const gavetaUserData = tempDir('dialogo-e2e-gaveta-modos-userdata-');
+    const gavetaProjectFile = newProjectFile(gavetaDirectory, 'gaveta-modos');
+    const typedCode = 'Código digitado E2E';
+    const categoryName = 'Categoria modos E2E';
+    const codeA = 'Código modos A';
+    const codeB = 'Código modos B';
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: gavetaUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      await page.getByTestId('project-path').fill(gavetaProjectFile);
+      await page.getByTestId('project-title').fill('Gaveta modos E2E');
+      await page.getByTestId('project-objective').fill('Objetivo fictício.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista fictícia');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+      await page.waitForFunction(
+        () =>
+          Array.from(
+            document.querySelectorAll('[data-testid="generation-material"] option'),
+          ).some(
+            (option) => option.textContent?.includes('E01_SINTETICO') === true,
+          ),
+      );
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-modos');
+      await page.getByTestId('ai-base-url').fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('1');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+
+      const drawerVisible = async (): Promise<boolean> =>
+        page.getByTestId('validation-drawer').isVisible();
+      const openDrawerFromForm = async (): Promise<void> => {
+        await page.getByTestId('validation-manual-drawer-open').click();
+        await page.waitForSelector('[data-testid="validation-drawer"]', {
+          state: 'visible',
+        });
+      };
+      const selectCodeInDrawer = async (name: string): Promise<void> => {
+        await page
+          .locator('[data-testid="drawer-tree-node"][data-node-kind="code"]')
+          .filter({ hasText: name })
+          .getByTestId('drawer-tree-select')
+          .first()
+          .click();
+        await page.getByTestId('validation-drawer-use').click();
+        await page.waitForSelector('[data-testid="validation-drawer"]', {
+          state: 'hidden',
+        });
+      };
+
+      // Prepara uma Categoria e dois Códigos a priori pela própria Gaveta.
+      await page.getByTestId('validation-manual-open').click();
+      await page.waitForSelector('[data-testid="validation-manual-form"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('validation-manual-code-name').fill(typedCode);
+      await openDrawerFromForm();
+      await page.getByTestId('validation-drawer-new-category').click();
+      await page.getByTestId('validation-drawer-create-name').fill(categoryName);
+      await page.getByTestId('validation-drawer-create-confirm').click();
+      for (const codeName of [codeA, codeB]) {
+        await page.getByTestId('validation-drawer-new-code').click();
+        await page
+          .getByTestId('validation-drawer-create-parent')
+          .selectOption({ label: categoryName });
+        await page.getByTestId('validation-drawer-create-name').fill(codeName);
+        await page.getByTestId('validation-drawer-create-confirm').click();
+        await page.waitForFunction(
+          (name) =>
+            Array.from(
+              document.querySelectorAll('[data-testid="drawer-tree-node-name"]'),
+            ).some((node) => node.textContent === name),
+          codeName,
+        );
+      }
+
+      // Modo "Criar um novo Código": o nome digitado não pode sumir.
+      await selectCodeInDrawer(codeB);
+      expect(await page.getByTestId('validation-manual-mode').inputValue()).toBe(
+        'new',
+      );
+      expect(
+        await page.getByTestId('validation-manual-code-name').inputValue(),
+      ).toBe(typedCode);
+
+      // Modo "Usar um Código existente": o Código escolhido na Gaveta é o usado.
+      await page.getByTestId('validation-manual-mode').selectOption('existing');
+      await page.waitForSelector('[data-testid="validation-manual-code"]');
+      await openDrawerFromForm();
+      await selectCodeInDrawer(codeB);
+      expect(await page.getByTestId('validation-manual-mode').inputValue()).toBe(
+        'existing',
+      );
+      expect(
+        await page
+          .getByTestId('validation-manual-code')
+          .evaluate(
+            (select) =>
+              (select as HTMLSelectElement).selectedOptions[0]?.textContent ?? '',
+          ),
+      ).toContain(codeB);
+
+      // Esc com a Gaveta aberta e um diálogo modal aberto fecha só o diálogo.
+      await openDrawerFromForm();
+      await page.evaluate(() => {
+        const dialog = document.querySelector<HTMLDialogElement>('#move-dialog');
+        if (!dialog) {
+          throw new Error('Diálogo de mover não encontrado');
+        }
+        dialog.showModal();
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(
+        () => document.querySelector('dialog[open]') === null,
+      );
+      expect(await drawerVisible()).toBe(true);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'hidden',
+      });
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(gavetaDirectory, { recursive: true, force: true });
+      rmSync(gavetaUserData, { recursive: true, force: true });
+    }
+  });
+
   it('mostra a árvore, inspeciona trechos e reorganiza, renomeia e funde Códigos', async () => {
     const treeDirectory = tempDir('dialogo-e2e-arvore-');
     const treeUserData = tempDir('dialogo-e2e-arvore-userdata-');

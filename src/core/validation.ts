@@ -5,6 +5,8 @@ import { UserFacingError, MATERIAL_NOT_FOUND_MESSAGE } from './errors';
 import { displayContextUnitId } from './context-units';
 import { countCodePoints, sliceCodePoints } from './text-offsets';
 import type {
+  CodeOriginType,
+  CreateManualCodingRequest,
   EditSuggestionRequest,
   ValidationContextUnitView,
   ValidationCounts,
@@ -54,6 +56,7 @@ interface MaterialRow {
 }
 
 interface QueueRow {
+  source: string;
   context_unit_id: string;
   sequence_num: number;
   cu_start_offset: number;
@@ -126,36 +129,112 @@ export function categoryColor(
   db: DatabaseSync,
   projectId: string,
   categoryName: string,
+  distribution: ColorDistribution = colorDistribution(db, projectId),
 ): CategoryColor {
   const name = categoryName.trim();
   if (!name) {
     return UNCATEGORIZED_COLOR;
   }
-  const existing = db
-    .prepare(
-      `SELECT color_hex FROM categories
-       WHERE project_id = ? AND parent_id IS NULL AND level = 1 AND name = ?
-       ORDER BY created_at ASC, id ASC LIMIT 1`,
-    )
-    .get(projectId, name) as { color_hex?: string } | undefined;
-  if (existing?.color_hex) {
-    const hex = normalizeHex(String(existing.color_hex));
+  const savedHex = distribution.savedByName.get(name);
+  if (savedHex) {
+    const hex = normalizeHex(savedHex);
     return { hex, label: colorLabelForHex(hex) };
   }
+  const pendingHex = distribution.pendingByName.get(name);
+  if (pendingHex) {
+    return { hex: pendingHex, label: colorLabelForHex(pendingHex) };
+  }
+  // Categoria nova criada pelo pesquisador (codificação manual): segue a mesma
+  // regra da Gaveta da Árvore, para não repetir sempre a primeira cor.
+  const hex = firstFreeRootColor(distribution);
+  return { hex, label: colorLabelForHex(hex) };
+}
 
-  const proposed = db
+/**
+ * Nomes de Categorias propostas pela IA, na ordem em que apareceram.
+ * Propostas totalmente rejeitadas não seguram cor da paleta, mas a ordem (e,
+ * portanto, a cor) vem de todas as sugestões, para que rejeitar só parte delas
+ * não troque cores de Categorias ainda pendentes.
+ */
+function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
+  const rows = db
     .prepare(
       `SELECT s.proposed_category_name AS name, MIN(s.created_at) AS first_at
        FROM ai_suggestions s
        WHERE s.project_id = ? AND trim(s.proposed_category_name) <> ''
        GROUP BY s.proposed_category_name
+       HAVING SUM(s.decision_status <> 'rejeitada') > 0
        ORDER BY first_at ASC, s.proposed_category_name ASC`,
     )
     .all(projectId) as Array<{ name: string }>;
-  const index = proposed.findIndex(
-    (row) => String(row.name).trim() === name,
+  return rows.map((row) => String(row.name).trim());
+}
+
+interface ColorDistribution {
+  /** Cor gravada de cada Categoria principal já criada, por nome. */
+  savedByName: Map<string, string>;
+  /** Cor reservada a cada proposta pendente da IA ainda não criada. */
+  pendingByName: Map<string, string>;
+  savedCount: number;
+  used: Set<string>;
+}
+
+/**
+ * Distribuição única de cores usada por `categoryColor` e `nextRootColor`.
+ * Cores já gravadas em Categorias principais ficam ocupadas; as propostas
+ * pendentes da IA (ainda não criadas) recebem, na ordem em que apareceram, as
+ * cores livres que sobram. Só repete cores quando a paleta inteira está ocupada.
+ * Calculada uma vez por consulta e reaproveitada por todos os cartões da fila.
+ */
+function colorDistribution(
+  db: DatabaseSync,
+  projectId: string,
+): ColorDistribution {
+  const rows = db
+    .prepare(
+      `SELECT name, color_hex FROM categories
+       WHERE project_id = ? AND parent_id IS NULL AND level = 1
+       ORDER BY created_at ASC, id ASC`,
+    )
+    .all(projectId) as Array<{ name: string; color_hex: string }>;
+  const used = new Set(
+    rows.map((row) => String(row.color_hex).toUpperCase()),
   );
-  return paletteEntry(index >= 0 ? index : 0);
+  const savedByName = new Map<string, string>();
+  for (const row of rows) {
+    const name = String(row.name).trim();
+    if (!savedByName.has(name) && row.color_hex) {
+      savedByName.set(name, String(row.color_hex));
+    }
+  }
+  const createdNames = new Set(rows.map((row) => String(row.name).trim()));
+  const free = CATEGORY_PALETTE.filter(
+    (entry) => !used.has(entry.hex.toUpperCase()),
+  );
+  const pendingByName = new Map<string, string>();
+  proposedCategoryNames(db, projectId)
+    .filter((proposedName) => !createdNames.has(proposedName))
+    .forEach((proposedName, position) => {
+      const entry = free[position] ?? paletteEntry(rows.length + position);
+      pendingByName.set(proposedName, entry.hex);
+      used.add(entry.hex.toUpperCase());
+    });
+  return { savedByName, pendingByName, savedCount: rows.length, used };
+}
+
+function firstFreeRootColor(distribution: ColorDistribution): string {
+  const free = CATEGORY_PALETTE.find(
+    (entry) => !distribution.used.has(entry.hex.toUpperCase()),
+  );
+  return free?.hex ?? paletteEntry(distribution.savedCount).hex;
+}
+
+/**
+ * Cor da próxima Categoria principal: usa a primeira cor livre da paleta fixa,
+ * sem tomar as cores já gravadas nem as reservadas a propostas pendentes da IA.
+ */
+export function nextRootColor(db: DatabaseSync, projectId: string): string {
+  return firstFreeRootColor(colorDistribution(db, projectId));
 }
 
 function reviewStatus(value: string): ValidationReviewStatus {
@@ -194,23 +273,72 @@ export function getValidationQueue(
   const material = readMaterial(db, projectId, materialId);
   const rows = db
     .prepare(
-      `SELECT cu.id AS context_unit_id, cu.sequence_num,
+      `SELECT * FROM (
+       SELECT 'ia' AS source,
+              cu.id AS context_unit_id, cu.sequence_num,
               cu.start_offset AS cu_start_offset, cu.end_offset AS cu_end_offset,
               cu.excerpt_text, cu.speaker_turn_note,
               ru.id AS registration_unit_id, ru.start_offset, ru.end_offset,
               ru.verbatim_text, ru.review_status,
               s.id AS suggestion_id, s.proposed_code_name,
               s.proposed_category_name, s.proposed_subcategory_name,
-              s.justification_text, s.decision_status
+              s.justification_text, s.decision_status,
+              s.created_at AS created_at
        FROM context_units cu
        JOIN registration_units ru ON ru.context_unit_id = cu.id
        JOIN ai_suggestions s ON s.registration_unit_id = ru.id
        WHERE cu.research_material_id = ? AND s.project_id = ?
-       ORDER BY cu.sequence_num ASC, ru.start_offset ASC,
-                s.created_at ASC, s.id ASC`,
-    )
-    .all(materialId, projectId) as unknown as QueueRow[];
 
+       UNION ALL
+
+       SELECT 'manual' AS source,
+              cu.id AS context_unit_id, cu.sequence_num,
+              cu.start_offset AS cu_start_offset, cu.end_offset AS cu_end_offset,
+              cu.excerpt_text, cu.speaker_turn_note,
+              ru.id AS registration_unit_id, ru.start_offset, ru.end_offset,
+              ru.verbatim_text, ru.review_status,
+              'manual:' || ru.id AS suggestion_id, c.name AS proposed_code_name,
+              COALESCE(
+                CASE
+                  WHEN cat.level = 1 THEN cat.name
+                  WHEN cat.level = 2 THEN parent.name
+                  ELSE ''
+                END,
+                ''
+              ) AS proposed_category_name,
+              COALESCE(
+                CASE WHEN cat.level = 2 THEN cat.name ELSE '' END,
+                ''
+              ) AS proposed_subcategory_name,
+              'Codificação manual do pesquisador.' AS justification_text,
+              'aceita' AS decision_status,
+              NULL AS created_at
+       FROM context_units cu
+       JOIN registration_units ru ON ru.context_unit_id = cu.id
+       JOIN unit_codes uc ON uc.registration_unit_id = ru.id
+       JOIN codes c ON c.id = uc.code_id
+       LEFT JOIN categories cat ON cat.id = c.category_id
+       LEFT JOIN categories parent ON parent.id = cat.parent_id
+       WHERE cu.research_material_id = ?
+         AND c.project_id = ?
+         AND ru.created_by = 'pesquisador'
+         AND ru.review_status = 'validada'
+         AND uc.validation_source = 'manual_pesquisador'
+         AND uc.code_id = (
+           SELECT uc_first.code_id
+           FROM unit_codes uc_first
+           WHERE uc_first.registration_unit_id = ru.id
+           ORDER BY uc_first.validated_at ASC, uc_first.code_id ASC
+           LIMIT 1
+         )
+       )
+
+       ORDER BY sequence_num ASC, start_offset ASC, source ASC, created_at ASC,
+                suggestion_id ASC`,
+    )
+    .all(materialId, projectId, materialId, projectId) as unknown as QueueRow[];
+
+  const distribution = colorDistribution(db, projectId);
   const units = new Map<string, ValidationContextUnitView>();
   const legend = new Map<string, ValidationLegendEntry>();
   const counts: ValidationCounts = {
@@ -222,14 +350,16 @@ export function getValidationQueue(
   };
 
   for (const row of rows) {
+    const source = row.source === 'manual' ? 'manual' : 'ia';
     const categoryName = String(row.proposed_category_name ?? '').trim();
-    const color = categoryColor(db, projectId, categoryName);
+    const color = categoryColor(db, projectId, categoryName, distribution);
     const status = reviewStatus(String(row.review_status));
     const decision = decisionStatus(String(row.decision_status));
     const suggestion: ValidationSuggestionView = {
       suggestionId: String(row.suggestion_id),
       registrationUnitId: String(row.registration_unit_id),
       contextUnitId: String(row.context_unit_id),
+      source,
       startOffset: Number(row.start_offset),
       endOffset: Number(row.end_offset),
       verbatimText: String(row.verbatim_text),
@@ -266,16 +396,18 @@ export function getValidationQueue(
       unit.reviewedCount += 1;
     }
 
-    if (decision === 'aceita') {
-      counts.accepted += 1;
-    } else if (decision === 'editada') {
-      counts.edited += 1;
-    } else if (decision === 'rejeitada') {
-      counts.rejected += 1;
-    } else {
-      counts.pending += 1;
+    if (source === 'ia') {
+      if (decision === 'aceita') {
+        counts.accepted += 1;
+      } else if (decision === 'editada') {
+        counts.edited += 1;
+      } else if (decision === 'rejeitada') {
+        counts.rejected += 1;
+      } else {
+        counts.pending += 1;
+      }
+      counts.total += 1;
     }
-    counts.total += 1;
 
     // A legenda e o aviso de paleta acompanham apenas o que está visível no
     // texto: uma Categoria cujos grifos foram todos rejeitados sai da legenda.
@@ -310,7 +442,7 @@ export function getValidationQueue(
   };
 }
 
-function nextDisplayOrder(
+export function nextDisplayOrder(
   db: DatabaseSync,
   projectId: string,
   parentId: string | null,
@@ -335,6 +467,15 @@ interface ExistingCodeRow {
   id: string;
   category_id: string | null;
   color_hex: string;
+  origin_type: string;
+}
+
+export interface EnsureCategoryAndCodeOptions {
+  updateExistingCode: boolean;
+  /** Origem metodológica aplicada a Categorias/Códigos criados agora. */
+  originType?: CodeOriginType;
+  /** Quando `true`, um Código homônimo é recusado em vez de reaproveitado. */
+  rejectExistingCode?: boolean;
 }
 
 export function ensureCategoryAndCode(
@@ -343,11 +484,14 @@ export function ensureCategoryAndCode(
   codeNameValue: string,
   categoryNameValue: string,
   subcategoryNameValue: string,
-  options: { updateExistingCode: boolean },
+  options: EnsureCategoryAndCodeOptions,
 ): CategoryLink {
   const codeName = codeNameValue.trim();
   const categoryName = categoryNameValue.trim();
   const subcategoryName = subcategoryNameValue.trim();
+  const originType = options.originType ?? 'indutivo';
+  const categoryOriginType =
+    options.originType === 'a_priori' ? 'a_priori' : 'indutiva';
   if (!codeName) {
     throw new UserFacingError('Informe o nome do Código antes de salvar.');
   }
@@ -359,11 +503,17 @@ export function ensureCategoryAndCode(
 
   const existingCode = db
     .prepare(
-      `SELECT id, category_id, color_hex FROM codes
+      `SELECT id, category_id, color_hex, origin_type FROM codes
        WHERE project_id = ? AND name = ?
        ORDER BY created_at ASC, id ASC LIMIT 1`,
     )
     .get(projectId, codeName) as ExistingCodeRow | undefined;
+
+  if (existingCode?.id && options.rejectExistingCode) {
+    throw new UserFacingError(
+      'Já existe um Código com este nome neste projeto. Selecione o Código existente na lista ou escolha outro nome.',
+    );
+  }
 
   // No Aceitar, um Código já existente é apenas vinculado: a Categoria, a cor e
   // a origem escolhidas anteriormente pelo pesquisador permanecem intactas.
@@ -422,11 +572,12 @@ export function ensureCategoryAndCode(
         `INSERT INTO categories
            (id, project_id, parent_id, level, name, definition, origin_type,
             color_hex, display_order)
-         VALUES (?, ?, NULL, 1, ?, '', 'indutiva', ?, ?)`,
+         VALUES (?, ?, NULL, 1, ?, '', ?, ?, ?)`,
       ).run(
         rootCategoryId,
         projectId,
         categoryName,
+        categoryOriginType,
         color.hex,
         nextDisplayOrder(db, projectId, null),
       );
@@ -451,12 +602,13 @@ export function ensureCategoryAndCode(
           `INSERT INTO categories
              (id, project_id, parent_id, level, name, definition, origin_type,
               color_hex, display_order)
-           VALUES (?, ?, ?, 2, ?, '', 'indutiva', ?, ?)`,
+           VALUES (?, ?, ?, 2, ?, '', ?, ?, ?)`,
         ).run(
           categoryId,
           projectId,
           rootCategoryId,
           subcategoryName,
+          categoryOriginType,
           color.hex,
           nextDisplayOrder(db, projectId, rootCategoryId),
         );
@@ -469,17 +621,22 @@ export function ensureCategoryAndCode(
     codeId = String(existingCode.id);
     db.prepare(
       `UPDATE codes
-       SET category_id = ?, origin_type = 'indutivo', color_hex = ?,
+       SET category_id = ?, origin_type = COALESCE(?, origin_type), color_hex = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = ?`,
-    ).run(categoryId, color.hex, codeId);
+    ).run(
+      categoryId,
+      options.originType ?? null,
+      color.hex,
+      codeId,
+    );
   } else {
     codeId = createId();
     db.prepare(
       `INSERT INTO codes
          (id, project_id, category_id, name, description, origin_type, color_hex)
-       VALUES (?, ?, ?, ?, '', 'indutivo', ?)`,
-    ).run(codeId, projectId, categoryId, codeName, color.hex);
+       VALUES (?, ?, ?, ?, '', ?, ?)`,
+    ).run(codeId, projectId, categoryId, codeName, originType, color.hex);
   }
 
   return {
@@ -833,4 +990,210 @@ export function editSuggestion(
     translateDecisionError(error);
   }
   return getValidationQueue(db, projectId, row.material_id);
+}
+
+interface ManualContextRow {
+  id: string;
+  research_material_id: string;
+  start_offset: number;
+  end_offset: number;
+  content_text: string;
+}
+
+interface ManualCodeRow {
+  id: string;
+  name: string;
+  category_id: string | null;
+  origin_type: string;
+  color_hex: string;
+  category_name: string | null;
+  category_level: number | null;
+  parent_id: string | null;
+  parent_name: string | null;
+}
+
+/**
+ * Codificação manual direta na fila 5b.
+ *
+ * O pesquisador escolhe um trecho dentro da Unidade de Contexto em foco e
+ * vincula um Código existente ou cria um novo (indutivo ou a priori). A Unidade
+ * de Registro já nasce validada; a contenção do trecho é conferida pelo trigger
+ * do SQLite, então qualquer seleção que atravesse a borda da Unidade falha e a
+ * transação inteira é revertida.
+ */
+export function createManualCoding(
+  db: DatabaseSync,
+  projectId: string,
+  request: CreateManualCodingRequest,
+): ValidationQueueView {
+  const contextUnitId = String(request.contextUnitId ?? '').trim();
+  if (!contextUnitId) {
+    throw new UserFacingError(
+      'Escolha a Unidade de Contexto em foco antes de codificar manualmente.',
+    );
+  }
+  const context = db
+    .prepare(
+      `SELECT cu.id, cu.research_material_id, cu.start_offset, cu.end_offset,
+              m.content_text
+       FROM context_units cu
+       JOIN research_materials m ON m.id = cu.research_material_id
+       WHERE cu.id = ? AND m.project_id = ?`,
+    )
+    .get(contextUnitId, projectId) as ManualContextRow | undefined;
+  if (!context) {
+    throw new UserFacingError(
+      'Unidade de Contexto não encontrada neste projeto. Reabra a validação e tente novamente.',
+    );
+  }
+
+  const startOffset = Number(request.startOffset);
+  const endOffset = Number(request.endOffset);
+  if (!Number.isInteger(startOffset) || !Number.isInteger(endOffset)) {
+    throw new UserFacingError(
+      'O recorte precisa apontar para posições inteiras do texto.',
+    );
+  }
+  if (endOffset <= startOffset) {
+    throw new UserFacingError(
+      'Selecione um trecho com pelo menos um caractere para codificar.',
+    );
+  }
+  const materialLength = countCodePoints(context.content_text);
+  if (startOffset < 0 || endOffset > materialLength) {
+    throw new UserFacingError(
+      'O recorte precisa ficar dentro do texto do Material de Pesquisa.',
+    );
+  }
+  const verbatimText = sliceCodePoints(
+    context.content_text,
+    startOffset,
+    endOffset,
+  );
+  if (!verbatimText.trim()) {
+    throw new UserFacingError(
+      'O trecho selecionado está vazio. Escolha uma passagem com texto.',
+    );
+  }
+
+  const existingCodeId = request.codeId
+    ? String(request.codeId).trim()
+    : '';
+  let registrationUnitId = '';
+
+  try {
+    inTransaction(db, () => {
+      let link: CategoryLink;
+      if (existingCodeId) {
+        const code = db
+          .prepare(
+            `SELECT c.id, c.name, c.category_id, c.origin_type, c.color_hex,
+                    cat.name AS category_name, cat.level AS category_level,
+                    cat.parent_id, parent.name AS parent_name
+             FROM codes c
+             LEFT JOIN categories cat ON cat.id = c.category_id
+             LEFT JOIN categories parent ON parent.id = cat.parent_id
+             WHERE c.id = ? AND c.project_id = ?`,
+          )
+          .get(existingCodeId, projectId) as ManualCodeRow | undefined;
+        if (!code) {
+          throw new UserFacingError(
+            'Código não encontrado neste projeto. Escolha outro Código na lista ou crie um novo.',
+          );
+        }
+        const hex = normalizeHex(String(code.color_hex));
+        const isSubcategory = Number(code.category_level) === 2;
+        link = {
+          codeId: String(code.id),
+          codeName: String(code.name),
+          categoryId: code.category_id ? String(code.category_id) : null,
+          rootCategoryId: isSubcategory
+            ? code.parent_id
+              ? String(code.parent_id)
+              : null
+            : code.category_id
+              ? String(code.category_id)
+              : null,
+          categoryName: isSubcategory
+            ? String(code.parent_name ?? '')
+            : String(code.category_name ?? ''),
+          subcategoryName: isSubcategory
+            ? String(code.category_name ?? '')
+            : '',
+          color: { hex, label: colorLabelForHex(hex) },
+        };
+      } else {
+        link = ensureCategoryAndCode(
+          db,
+          projectId,
+          String(request.codeName ?? ''),
+          String(request.categoryName ?? ''),
+          String(request.subcategoryName ?? ''),
+          {
+            updateExistingCode: false,
+            rejectExistingCode: true,
+            originType: request.originType,
+          },
+        );
+      }
+
+      registrationUnitId = createId();
+      // O trigger de contenção do SQLite confere os limites da Unidade de
+      // Contexto; se o recorte atravessar a borda, a transação é revertida.
+      db.prepare(
+        `INSERT INTO registration_units
+           (id, research_material_id, context_unit_id, start_offset, end_offset,
+            verbatim_text, created_by, review_status)
+         VALUES (?, ?, ?, ?, ?, ?, 'pesquisador', 'validada')`,
+      ).run(
+        registrationUnitId,
+        context.research_material_id,
+        context.id,
+        startOffset,
+        endOffset,
+        verbatimText,
+      );
+      db.prepare(
+        `INSERT INTO unit_codes
+           (registration_unit_id, code_id, source_suggestion_id,
+            validation_source, validated_at)
+         VALUES (?, ?, NULL, 'manual_pesquisador',
+                 strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+      ).run(registrationUnitId, link.codeId);
+      db.prepare(
+        `INSERT INTO researcher_decisions_log
+           (id, project_id, target_entity_type, target_entity_id, action_type,
+            before_state_json, after_state_json)
+         VALUES (?, ?, 'registration_unit', ?, 'criar_manual', '{}', ?)`,
+      ).run(
+        createId(),
+        projectId,
+        registrationUnitId,
+        JSON.stringify({
+          origem: 'tela_validacao',
+          unidade_contexto_id: context.id,
+          unidade_registro_id: registrationUnitId,
+          recorte: {
+            inicio: startOffset,
+            fim: endOffset,
+            texto: verbatimText,
+          },
+          codigo: link.codeName,
+          codigo_id: link.codeId,
+          categoria: link.categoryName,
+          subcategoria: link.subcategoryName,
+          validacao: 'manual_pesquisador',
+          criado_por: 'pesquisador',
+        }),
+      );
+    });
+  } catch (error) {
+    translateDecisionError(error);
+  }
+
+  return getValidationQueue(
+    db,
+    projectId,
+    String(context.research_material_id),
+  );
 }

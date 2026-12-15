@@ -255,10 +255,17 @@ export type ValidationDecisionStatus =
   | 'editada'
   | 'rejeitada';
 
+/** Origem metodológica de um Código ou Categoria. */
+export type CodeOriginType = 'indutivo' | 'a_priori';
+
+export type ValidationCodingSource = 'ia' | 'manual';
+
 export interface ValidationSuggestionView {
   suggestionId: string;
   registrationUnitId: string;
   contextUnitId: string;
+  /** `manual` identifica uma Unidade de Registro codificada pelo pesquisador. */
+  source: ValidationCodingSource;
   /** Posições absolutas no Material de Pesquisa, em pontos de código. */
   startOffset: number;
   endOffset: number;
@@ -315,6 +322,36 @@ export interface EditSuggestionRequest {
   /** Novo recorte absoluto no Material de Pesquisa, em pontos de código. */
   startOffset: number;
   endOffset: number;
+}
+
+/**
+ * Codificação manual direta na fila 5b. Quando `codeId` é informado, o trecho é
+ * vinculado ao Código existente; caso contrário, um novo Código é criado com o
+ * nome, a Categoria e a Subcategoria informados.
+ */
+export interface CreateManualCodingRequest {
+  contextUnitId: string;
+  /** Posições absolutas no Material de Pesquisa, em pontos de código. */
+  startOffset: number;
+  endOffset: number;
+  codeId?: string | null;
+  codeName?: string;
+  categoryName?: string;
+  subcategoryName?: string;
+  originType?: CodeOriginType;
+}
+
+export interface CreateCategoryRequest {
+  name: string;
+  /** `null` cria uma Categoria principal; um id cria uma Subcategoria. */
+  parentId?: string | null;
+  originType: CodeOriginType;
+}
+
+export interface CreateCodeRequest {
+  name: string;
+  categoryId?: string | null;
+  originType: CodeOriginType;
 }
 
 export type CategoryTreeNodeKind = 'category' | 'subcategory' | 'code';
@@ -439,7 +476,14 @@ export interface DialogoBridge {
     request: EditSuggestionRequest,
   ): Promise<Result<ValidationQueueView>>;
   rejectSuggestion(suggestionId: string): Promise<Result<ValidationQueueView>>;
+  createManualCoding(
+    request: CreateManualCodingRequest,
+  ): Promise<Result<ValidationQueueView>>;
   getCategoryTree(): Promise<Result<CategoryTreeView>>;
+  createCategory(
+    request: CreateCategoryRequest,
+  ): Promise<Result<CategoryTreeView>>;
+  createCode(request: CreateCodeRequest): Promise<Result<CategoryTreeView>>;
   getCategoryNodeEvidence(
     nodeId: string,
   ): Promise<Result<CategoryNodeDetailView>>;

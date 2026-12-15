@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { parsePromptUnits } from '../../src/core/ai-simulator';
 import { DialogoProject } from '../../src/core/project';
+import { CATEGORY_PALETTE } from '../../src/core/validation';
 import { sliceCodePoints } from '../../src/core/text-offsets';
 import type {
   AiClient,
@@ -173,6 +174,18 @@ function rows<T>(
   } finally {
     db.close();
   }
+}
+
+function legendColor(
+  project: DialogoProject,
+  materialId: string,
+  categoryName: string,
+): string {
+  const entry = project
+    .getValidationQueue(materialId)
+    .legend.find((item) => item.categoryName === categoryName);
+  expect(entry).toBeDefined();
+  return entry!.colorHex.toUpperCase();
 }
 
 function walk(nodes: CategoryTreeNodeView[]): CategoryTreeNodeView[] {
@@ -647,5 +660,367 @@ describe('árvore de categorias (etapa 6)', () => {
       'SELECT registration_unit_id, code_id FROM unit_codes ORDER BY registration_unit_id',
     );
     expect(linksAfter).toEqual(linksBefore);
+  });
+});
+
+describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
+  it('não repete cor quando a IA propõe Categorias depois de o pesquisador criar uma', async () => {
+    const { project, materialId, materialText } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    project.createCategory({ name: 'Categoria X', originType: 'a_priori' });
+
+    const directory = tempDir();
+    directories.push(directory);
+    const secondPath = writeTxt(directory, 'entrevista2.txt', materialText);
+    const second = await project.importMaterial({
+      filePath: secondPath,
+      externalCode: 'E02_SINTETICO',
+    });
+    await generate(project, second.id, (_unit, callIndex) => ({
+      codeName: `Código extra ${callIndex}`,
+      categoryName: 'Categoria C',
+    }));
+
+    const [saved] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria X'`,
+    );
+    const legend = project.getValidationQueue(second.id).legend;
+    const colorOfC = legend.find((entry) => entry.categoryName === 'Categoria C');
+    expect(colorOfC).toBeDefined();
+    expect(colorOfC!.colorHex.toUpperCase()).not.toBe(
+      saved!.color_hex.toUpperCase(),
+    );
+  });
+
+  it('recomeça a paleta em ordem quando as oito cores já estão em uso', async () => {
+    const { project } = await importedProject();
+    for (let index = 1; index <= 11; index += 1) {
+      project.createCategory({ name: `Categoria ${index}`, originType: 'a_priori' });
+    }
+    const colorByName = new Map(
+      rows<{ name: string; color_hex: string }>(
+        project.filePath,
+        `SELECT name, color_hex FROM categories`,
+      ).map((row) => [row.name, row.color_hex.toUpperCase()]),
+    );
+    const palette = CATEGORY_PALETTE.map((entry) => entry.hex.toUpperCase());
+    for (let index = 1; index <= 11; index += 1) {
+      expect(colorByName.get(`Categoria ${index}`)).toBe(
+        palette[(index - 1) % palette.length],
+      );
+    }
+  });
+
+  it('libera a cor de uma Categoria proposta cujas sugestões foram todas rejeitadas', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    const queue = project.getValidationQueue(materialId);
+    const rejectedCategory = 'Organização do cuidado';
+    const toReject = queue.units
+      .flatMap((unit) => unit.suggestions)
+      .filter((suggestion) => suggestion.categoryName === rejectedCategory);
+    expect(toReject.length).toBeGreaterThan(0);
+    const pendingColorBefore = legendColor(
+      project,
+      materialId,
+      'Experiência de cuidado',
+    );
+    for (const suggestion of toReject) {
+      project.rejectSuggestion(suggestion.suggestionId);
+    }
+    // A proposta que continua pendente não muda de cor por causa da rejeição.
+    expect(legendColor(project, materialId, 'Experiência de cuidado')).toBe(
+      pendingColorBefore,
+    );
+
+    project.createCategory({ name: 'Categoria X', originType: 'a_priori' });
+    const [created] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria X'`,
+    );
+    // A primeira proposta segue pendente (cor 1); a rejeitada devolveu a cor 2.
+    expect(created!.color_hex.toUpperCase()).toBe(
+      CATEGORY_PALETTE[1]!.hex.toUpperCase(),
+    );
+  });
+
+  it('rejeitar só parte das sugestões de uma Categoria não troca cores de Categorias pendentes', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    const suggestions = project
+      .getValidationQueue(materialId)
+      .units.flatMap((unit) => unit.suggestions);
+    const first = suggestions.filter(
+      (item) => item.categoryName === 'Experiência de cuidado',
+    );
+    const second = suggestions.filter(
+      (item) => item.categoryName === 'Organização do cuidado',
+    );
+    expect(first.length).toBeGreaterThan(1);
+    expect(second.length).toBeGreaterThan(0);
+
+    // Datas fixas: a primeira sugestão da 1ª Categoria é a mais antiga e as
+    // outras da 1ª Categoria ficam depois das da 2ª.
+    const db = openRawDatabase(project.filePath);
+    try {
+      const update = db.prepare('UPDATE ai_suggestions SET created_at = ? WHERE id = ?');
+      update.run('2026-01-01T00:00:01.000Z', first[0]!.suggestionId);
+      for (const item of second) {
+        update.run('2026-01-01T00:00:02.000Z', item.suggestionId);
+      }
+      for (const item of first.slice(1)) {
+        update.run('2026-01-01T00:00:03.000Z', item.suggestionId);
+      }
+    } finally {
+      db.close();
+    }
+
+    const colorsBefore = [
+      legendColor(project, materialId, 'Experiência de cuidado'),
+      legendColor(project, materialId, 'Organização do cuidado'),
+    ];
+    expect(colorsBefore[0]).not.toBe(colorsBefore[1]);
+
+    project.rejectSuggestion(first[0]!.suggestionId);
+
+    expect([
+      legendColor(project, materialId, 'Experiência de cuidado'),
+      legendColor(project, materialId, 'Organização do cuidado'),
+    ]).toEqual(colorsBefore);
+  });
+
+  it('usa mensagem própria ao criar um Código com nome repetido', async () => {
+    const { project } = await importedProject();
+    project.createCode({ name: 'Medo', originType: 'a_priori' });
+    expect(() =>
+      project.createCode({ name: 'Medo', originType: 'a_priori' }),
+    ).toThrow(/Selecione-o na árvore/i);
+  });
+
+  it('não repete a cor reservada a uma Categoria proposta pela IA e ainda pendente', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+
+    project.createCategory({ name: 'Categoria a priori', originType: 'a_priori' });
+    const [created] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria a priori'`,
+    );
+    // As duas Categorias propostas (ainda pendentes) ocupam as duas primeiras cores.
+    expect(created!.color_hex.toUpperCase()).toBe(
+      CATEGORY_PALETTE[2]!.hex.toUpperCase(),
+    );
+  });
+
+  it('cria Categoria, Subcategoria e Código a priori com trilha de auditoria', async () => {
+    const { project } = await importedProject();
+
+    let tree = project.createCategory({
+      name: 'Categoria a priori',
+      originType: 'a_priori',
+    });
+    const root = tree.categories.find(
+      (node) => node.name === 'Categoria a priori',
+    );
+    expect(root).toMatchObject({
+      kind: 'category',
+      parentId: null,
+      validatedCount: 0,
+    });
+
+    tree = project.createCategory({
+      name: 'Subcategoria a priori',
+      parentId: root!.id,
+      originType: 'a_priori',
+    });
+    const subcategory = tree.categories
+      .find((node) => node.id === root!.id)
+      ?.children.find((node) => node.name === 'Subcategoria a priori');
+    expect(subcategory).toMatchObject({
+      kind: 'subcategory',
+      parentId: root!.id,
+      validatedCount: 0,
+    });
+
+    tree = project.createCode({
+      name: 'Código a priori',
+      categoryId: subcategory!.id,
+      originType: 'a_priori',
+    });
+    const code = tree.categories
+      .find((node) => node.id === root!.id)
+      ?.children.find((node) => node.id === subcategory!.id)
+      ?.children.find((node) => node.name === 'Código a priori');
+    expect(code).toMatchObject({
+      kind: 'code',
+      categoryId: subcategory!.id,
+      validatedCount: 0,
+    });
+
+    const categories = rows<{
+      name: string;
+      level: number;
+      parent_id: string | null;
+      origin_type: string;
+    }>(
+      project.filePath,
+      `SELECT name, level, parent_id, origin_type
+       FROM categories ORDER BY level ASC, name ASC`,
+    );
+    expect(categories).toEqual([
+      {
+        name: 'Categoria a priori',
+        level: 1,
+        parent_id: null,
+        origin_type: 'a_priori',
+      },
+      {
+        name: 'Subcategoria a priori',
+        level: 2,
+        parent_id: root!.id,
+        origin_type: 'a_priori',
+      },
+    ]);
+
+    expect(
+      rows<{ name: string; origin_type: string; category_id: string }>(
+        project.filePath,
+        'SELECT name, origin_type, category_id FROM codes',
+      ),
+    ).toEqual([
+      {
+        name: 'Código a priori',
+        origin_type: 'a_priori',
+        category_id: subcategory!.id,
+      },
+    ]);
+
+    const audit = rows<{
+      target_entity_type: string;
+      action_type: string;
+      after_state_json: string;
+    }>(
+      project.filePath,
+      `SELECT target_entity_type, action_type, after_state_json
+       FROM researcher_decisions_log ORDER BY rowid ASC`,
+    );
+    expect(audit).toHaveLength(3);
+    expect(audit.map((entry) => entry.target_entity_type)).toEqual([
+      'category',
+      'category',
+      'code',
+    ]);
+    expect(audit.every((entry) => entry.action_type === 'criar_manual')).toBe(
+      true,
+    );
+    expect(JSON.parse(audit[0]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Categoria a priori',
+      nivel: 1,
+      origem_metodologica: 'a_priori',
+    });
+    expect(JSON.parse(audit[1]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Subcategoria a priori',
+      nivel: 2,
+      categoria_pai_id: root!.id,
+    });
+    expect(JSON.parse(audit[2]!.after_state_json)).toMatchObject({
+      origem: 'gaveta_arvore',
+      nome: 'Código a priori',
+      categoria_id: subcategory!.id,
+    });
+
+    const trail = project.listAuditTrail();
+    expect(trail.map((entry) => entry.actionLabel)).toEqual([
+      'Categoria criada na Gaveta da Árvore',
+      'Subcategoria criada na Gaveta da Árvore',
+      'Código criado na Gaveta da Árvore',
+    ]);
+    expect(trail[0]!.beforeSummary).toBe('Ainda não existia.');
+    expect(trail[0]!.afterSummary).toBe(
+      'Categoria principal "Categoria a priori" · origem: a priori',
+    );
+    expect(trail[1]!.afterSummary).toBe(
+      'Subcategoria "Subcategoria a priori" (em Categoria a priori) · origem: a priori',
+    );
+    expect(trail[2]!.afterSummary).toContain('Código "Código a priori"');
+    expect(trail.some((entry) => entry.afterSummary.includes('{'))).toBe(false);
+  });
+
+  it('respeita unicidade e o limite de dois níveis do SQLite', async () => {
+    const { project } = await importedProject();
+    const tree = project.createCategory({
+      name: 'Categoria principal',
+      originType: 'a_priori',
+    });
+    const root = tree.categories.find(
+      (node) => node.name === 'Categoria principal',
+    )!;
+
+    expect(() =>
+      project.createCategory({
+        name: 'Categoria principal',
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe uma Categoria principal com este nome/i);
+
+    const withSub = project.createCategory({
+      name: 'Subcategoria única',
+      parentId: root.id,
+      originType: 'a_priori',
+    });
+    const subcategory = withSub.categories
+      .find((node) => node.id === root.id)!
+      .children.find((node) => node.name === 'Subcategoria única')!;
+
+    expect(() =>
+      project.createCategory({
+        name: 'Subcategoria única',
+        parentId: root.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe uma Subcategoria com este nome/i);
+
+    expect(() =>
+      project.createCategory({
+        name: 'Terceiro nível',
+        parentId: subcategory.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Subcategoria só pode ficar dentro de uma Categoria principal/i);
+
+    project.createCode({
+      name: 'Código único',
+      categoryId: root.id,
+      originType: 'a_priori',
+    });
+    expect(() =>
+      project.createCode({
+        name: 'Código único',
+        categoryId: root.id,
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Já existe um Código com este nome/i);
+
+    expect(() =>
+      project.createCode({
+        name: 'Código sem destino',
+        categoryId: 'categoria-inexistente',
+        originType: 'a_priori',
+      }),
+    ).toThrow(/Categoria não encontrada/i);
+
+    expect(
+      rows<{ name: string; level: number }>(
+        project.filePath,
+        `SELECT name, level FROM categories
+         ORDER BY level ASC, name ASC`,
+      ),
+    ).toEqual([
+      { name: 'Categoria principal', level: 1 },
+      { name: 'Subcategoria única', level: 2 },
+    ]);
   });
 });

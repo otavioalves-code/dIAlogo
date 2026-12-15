@@ -20,6 +20,9 @@ import type {
   AdjustQuarantineRequest,
   AiProviderKind,
   AiSettingsView,
+  CreateCategoryRequest,
+  CreateCodeRequest,
+  CreateManualCodingRequest,
   CreateProjectRequest,
   EditSuggestionRequest,
   GenerateSuggestionsRequest,
@@ -240,8 +243,22 @@ export function registerIpcHandlers(): void {
     requireProject().rejectSuggestion(suggestionId),
   );
 
+  handle(
+    IPC_CHANNELS.createManualCoding,
+    (request: CreateManualCodingRequest) =>
+      requireProject().createManualCoding(request),
+  );
+
   handle(IPC_CHANNELS.getCategoryTree, () =>
     requireProject().getCategoryTree(),
+  );
+
+  handle(IPC_CHANNELS.createCategory, (request: CreateCategoryRequest) =>
+    requireProject().createCategory(request),
+  );
+
+  handle(IPC_CHANNELS.createCode, (request: CreateCodeRequest) =>
+    requireProject().createCode(request),
   );
 
   handle(IPC_CHANNELS.getCategoryNodeEvidence, (nodeId: string) =>
