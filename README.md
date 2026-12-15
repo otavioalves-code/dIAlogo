@@ -234,9 +234,10 @@ a IA ignorou por completo não aparece na fila, então o botão
 
 Limitação conhecida (issue #12): as cores das Categorias propostas pela IA e
 ainda pendentes seguem a ordem em que aparecem. Se você rejeitar todas as
-sugestões de uma Categoria proposta, as pendentes que vêm depois dela sobem uma
-posição e podem mudar de cor durante a revisão. Rejeitar só parte das sugestões
-não muda cores. Categorias já aceitas ou criadas mantêm a cor gravada.
+sugestões de uma Categoria proposta, ou editar a sugestão mais antiga de uma
+Categoria proposta para outra Categoria, as pendentes podem mudar de cor durante
+a revisão (as que vêm depois sobem uma posição ou trocam de lugar). Rejeitar só
+parte das sugestões não muda cores. Categorias já aceitas ou criadas mantêm a cor gravada.
 
 ## Aceite manual
 
