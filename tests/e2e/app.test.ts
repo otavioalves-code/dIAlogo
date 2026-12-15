@@ -2270,6 +2270,162 @@ describe('janela Electron ponta a ponta', () => {
     }
   });
 
+  it('Gaveta no formulário manual: escolher Código nos dois modos e Esc com diálogo aberto', async () => {
+    const gavetaDirectory = tempDir('dialogo-e2e-gaveta-modos-');
+    const gavetaUserData = tempDir('dialogo-e2e-gaveta-modos-userdata-');
+    const gavetaProjectFile = newProjectFile(gavetaDirectory, 'gaveta-modos');
+    const typedCode = 'Código digitado E2E';
+    const categoryName = 'Categoria modos E2E';
+    const codeA = 'Código modos A';
+    const codeB = 'Código modos B';
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: gavetaUserData,
+      });
+      app = launched.app;
+      const page = launched.page;
+
+      await page.getByTestId('project-path').fill(gavetaProjectFile);
+      await page.getByTestId('project-title').fill('Gaveta modos E2E');
+      await page.getByTestId('project-objective').fill('Objetivo fictício.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista fictícia');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01_SINTETICO"]');
+      await page.waitForFunction(
+        () =>
+          Array.from(
+            document.querySelectorAll('[data-testid="generation-material"] option'),
+          ).some(
+            (option) => option.textContent?.includes('E01_SINTETICO') === true,
+          ),
+      );
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-modos');
+      await page.getByTestId('ai-base-url').fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('1');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+
+      const drawerVisible = async (): Promise<boolean> =>
+        page.getByTestId('validation-drawer').isVisible();
+      const openDrawerFromForm = async (): Promise<void> => {
+        await page.getByTestId('validation-manual-drawer-open').click();
+        await page.waitForSelector('[data-testid="validation-drawer"]', {
+          state: 'visible',
+        });
+      };
+      const selectCodeInDrawer = async (name: string): Promise<void> => {
+        await page
+          .locator('[data-testid="drawer-tree-node"][data-node-kind="code"]')
+          .filter({ hasText: name })
+          .getByTestId('drawer-tree-select')
+          .first()
+          .click();
+        await page.getByTestId('validation-drawer-use').click();
+        await page.waitForSelector('[data-testid="validation-drawer"]', {
+          state: 'hidden',
+        });
+      };
+
+      // Prepara uma Categoria e dois Códigos a priori pela própria Gaveta.
+      await page.getByTestId('validation-manual-open').click();
+      await page.waitForSelector('[data-testid="validation-manual-form"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('validation-manual-code-name').fill(typedCode);
+      await openDrawerFromForm();
+      await page.getByTestId('validation-drawer-new-category').click();
+      await page.getByTestId('validation-drawer-create-name').fill(categoryName);
+      await page.getByTestId('validation-drawer-create-confirm').click();
+      for (const codeName of [codeA, codeB]) {
+        await page.getByTestId('validation-drawer-new-code').click();
+        await page
+          .getByTestId('validation-drawer-create-parent')
+          .selectOption({ label: categoryName });
+        await page.getByTestId('validation-drawer-create-name').fill(codeName);
+        await page.getByTestId('validation-drawer-create-confirm').click();
+        await page.waitForFunction(
+          (name) =>
+            Array.from(
+              document.querySelectorAll('[data-testid="drawer-tree-node-name"]'),
+            ).some((node) => node.textContent === name),
+          codeName,
+        );
+      }
+
+      // Modo "Criar um novo Código": o nome digitado não pode sumir.
+      await selectCodeInDrawer(codeB);
+      expect(await page.getByTestId('validation-manual-mode').inputValue()).toBe(
+        'new',
+      );
+      expect(
+        await page.getByTestId('validation-manual-code-name').inputValue(),
+      ).toBe(typedCode);
+
+      // Modo "Usar um Código existente": o Código escolhido na Gaveta é o usado.
+      await page.getByTestId('validation-manual-mode').selectOption('existing');
+      await page.waitForSelector('[data-testid="validation-manual-code"]');
+      await openDrawerFromForm();
+      await selectCodeInDrawer(codeB);
+      expect(await page.getByTestId('validation-manual-mode').inputValue()).toBe(
+        'existing',
+      );
+      expect(
+        await page
+          .getByTestId('validation-manual-code')
+          .evaluate(
+            (select) =>
+              (select as HTMLSelectElement).selectedOptions[0]?.textContent ?? '',
+          ),
+      ).toContain(codeB);
+
+      // Esc com a Gaveta aberta e um diálogo modal aberto fecha só o diálogo.
+      await openDrawerFromForm();
+      await page.evaluate(() => {
+        const dialog = document.querySelector<HTMLDialogElement>('#move-dialog');
+        if (!dialog) {
+          throw new Error('Diálogo de mover não encontrado');
+        }
+        dialog.showModal();
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(
+        () => document.querySelector('dialog[open]') === null,
+      );
+      expect(await drawerVisible()).toBe(true);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="validation-drawer"]', {
+        state: 'hidden',
+      });
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+      rmSync(gavetaDirectory, { recursive: true, force: true });
+      rmSync(gavetaUserData, { recursive: true, force: true });
+    }
+  });
+
   it('mostra a árvore, inspeciona trechos e reorganiza, renomeia e funde Códigos', async () => {
     const treeDirectory = tempDir('dialogo-e2e-arvore-');
     const treeUserData = tempDir('dialogo-e2e-arvore-userdata-');
