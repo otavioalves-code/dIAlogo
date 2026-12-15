@@ -700,6 +700,30 @@ describe('criação a priori na Gaveta da Árvore (etapa 5b)', () => {
     }
   });
 
+  it('libera a cor de uma Categoria proposta cujas sugestões foram todas rejeitadas', async () => {
+    const { project, materialId } = await importedProject();
+    await generate(project, materialId, defaultSpec);
+    const queue = project.getValidationQueue(materialId);
+    const rejectedCategory = 'Organização do cuidado';
+    const toReject = queue.units
+      .flatMap((unit) => unit.suggestions)
+      .filter((suggestion) => suggestion.categoryName === rejectedCategory);
+    expect(toReject.length).toBeGreaterThan(0);
+    for (const suggestion of toReject) {
+      project.rejectSuggestion(suggestion.suggestionId);
+    }
+
+    project.createCategory({ name: 'Categoria X', originType: 'a_priori' });
+    const [created] = rows<{ color_hex: string }>(
+      project.filePath,
+      `SELECT color_hex FROM categories WHERE name = 'Categoria X'`,
+    );
+    // A primeira proposta segue pendente (cor 1); a rejeitada devolveu a cor 2.
+    expect(created!.color_hex.toUpperCase()).toBe(
+      CATEGORY_PALETTE[1]!.hex.toUpperCase(),
+    );
+  });
+
   it('usa mensagem própria ao criar um Código com nome repetido', async () => {
     const { project } = await importedProject();
     project.createCode({ name: 'Medo', originType: 'a_priori' });

@@ -129,40 +129,38 @@ export function categoryColor(
   db: DatabaseSync,
   projectId: string,
   categoryName: string,
+  distribution: ColorDistribution = colorDistribution(db, projectId),
 ): CategoryColor {
   const name = categoryName.trim();
   if (!name) {
     return UNCATEGORIZED_COLOR;
   }
-  const existing = db
-    .prepare(
-      `SELECT color_hex FROM categories
-       WHERE project_id = ? AND parent_id IS NULL AND level = 1 AND name = ?
-       ORDER BY created_at ASC, id ASC LIMIT 1`,
-    )
-    .get(projectId, name) as { color_hex?: string } | undefined;
-  if (existing?.color_hex) {
-    const hex = normalizeHex(String(existing.color_hex));
+  const savedHex = distribution.savedByName.get(name);
+  if (savedHex) {
+    const hex = normalizeHex(savedHex);
     return { hex, label: colorLabelForHex(hex) };
   }
-
-  const pendingHex = pendingProposalColors(db, projectId).hexByName.get(name);
+  const pendingHex = distribution.pendingByName.get(name);
   if (pendingHex) {
     return { hex: pendingHex, label: colorLabelForHex(pendingHex) };
   }
   // Categoria nova criada pelo pesquisador (codificação manual): segue a mesma
   // regra da Gaveta da Árvore, para não repetir sempre a primeira cor.
-  const hex = nextRootColor(db, projectId);
+  const hex = firstFreeRootColor(distribution);
   return { hex, label: colorLabelForHex(hex) };
 }
 
-/** Nomes de Categorias propostas pela IA, na ordem em que apareceram. */
+/**
+ * Nomes de Categorias propostas pela IA, na ordem em que apareceram.
+ * Propostas totalmente rejeitadas não seguram cor da paleta.
+ */
 function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
   const rows = db
     .prepare(
       `SELECT s.proposed_category_name AS name, MIN(s.created_at) AS first_at
        FROM ai_suggestions s
        WHERE s.project_id = ? AND trim(s.proposed_category_name) <> ''
+         AND s.decision_status <> 'rejeitada'
        GROUP BY s.proposed_category_name
        ORDER BY first_at ASC, s.proposed_category_name ASC`,
     )
@@ -170,38 +168,63 @@ function proposedCategoryNames(db: DatabaseSync, projectId: string): string[] {
   return rows.map((row) => String(row.name).trim());
 }
 
+interface ColorDistribution {
+  /** Cor gravada de cada Categoria principal já criada, por nome. */
+  savedByName: Map<string, string>;
+  /** Cor reservada a cada proposta pendente da IA ainda não criada. */
+  pendingByName: Map<string, string>;
+  savedCount: number;
+  used: Set<string>;
+}
+
 /**
  * Distribuição única de cores usada por `categoryColor` e `nextRootColor`.
  * Cores já gravadas em Categorias principais ficam ocupadas; as propostas
  * pendentes da IA (ainda não criadas) recebem, na ordem em que apareceram, as
  * cores livres que sobram. Só repete cores quando a paleta inteira está ocupada.
+ * Calculada uma vez por consulta e reaproveitada por todos os cartões da fila.
  */
-function pendingProposalColors(
+function colorDistribution(
   db: DatabaseSync,
   projectId: string,
-): { hexByName: Map<string, string>; savedCount: number; used: Set<string> } {
+): ColorDistribution {
   const rows = db
     .prepare(
       `SELECT name, color_hex FROM categories
-       WHERE project_id = ? AND parent_id IS NULL AND level = 1`,
+       WHERE project_id = ? AND parent_id IS NULL AND level = 1
+       ORDER BY created_at ASC, id ASC`,
     )
     .all(projectId) as Array<{ name: string; color_hex: string }>;
   const used = new Set(
     rows.map((row) => String(row.color_hex).toUpperCase()),
   );
+  const savedByName = new Map<string, string>();
+  for (const row of rows) {
+    const name = String(row.name).trim();
+    if (!savedByName.has(name) && row.color_hex) {
+      savedByName.set(name, String(row.color_hex));
+    }
+  }
   const createdNames = new Set(rows.map((row) => String(row.name).trim()));
   const free = CATEGORY_PALETTE.filter(
     (entry) => !used.has(entry.hex.toUpperCase()),
   );
-  const hexByName = new Map<string, string>();
+  const pendingByName = new Map<string, string>();
   proposedCategoryNames(db, projectId)
     .filter((proposedName) => !createdNames.has(proposedName))
     .forEach((proposedName, position) => {
       const entry = free[position] ?? paletteEntry(rows.length + position);
-      hexByName.set(proposedName, entry.hex);
+      pendingByName.set(proposedName, entry.hex);
       used.add(entry.hex.toUpperCase());
     });
-  return { hexByName, savedCount: rows.length, used };
+  return { savedByName, pendingByName, savedCount: rows.length, used };
+}
+
+function firstFreeRootColor(distribution: ColorDistribution): string {
+  const free = CATEGORY_PALETTE.find(
+    (entry) => !distribution.used.has(entry.hex.toUpperCase()),
+  );
+  return free?.hex ?? paletteEntry(distribution.savedCount).hex;
 }
 
 /**
@@ -209,11 +232,7 @@ function pendingProposalColors(
  * sem tomar as cores já gravadas nem as reservadas a propostas pendentes da IA.
  */
 export function nextRootColor(db: DatabaseSync, projectId: string): string {
-  const { used, savedCount } = pendingProposalColors(db, projectId);
-  const free = CATEGORY_PALETTE.find(
-    (entry) => !used.has(entry.hex.toUpperCase()),
-  );
-  return free?.hex ?? paletteEntry(savedCount).hex;
+  return firstFreeRootColor(colorDistribution(db, projectId));
 }
 
 function reviewStatus(value: string): ValidationReviewStatus {
@@ -317,6 +336,7 @@ export function getValidationQueue(
     )
     .all(materialId, projectId, materialId, projectId) as unknown as QueueRow[];
 
+  const distribution = colorDistribution(db, projectId);
   const units = new Map<string, ValidationContextUnitView>();
   const legend = new Map<string, ValidationLegendEntry>();
   const counts: ValidationCounts = {
@@ -330,7 +350,7 @@ export function getValidationQueue(
   for (const row of rows) {
     const source = row.source === 'manual' ? 'manual' : 'ia';
     const categoryName = String(row.proposed_category_name ?? '').trim();
-    const color = categoryColor(db, projectId, categoryName);
+    const color = categoryColor(db, projectId, categoryName, distribution);
     const status = reviewStatus(String(row.review_status));
     const decision = decisionStatus(String(row.decision_status));
     const suggestion: ValidationSuggestionView = {
