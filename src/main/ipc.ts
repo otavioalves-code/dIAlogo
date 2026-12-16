@@ -25,6 +25,7 @@ import type {
   CreateManualCodingRequest,
   CreateProjectRequest,
   EditSuggestionRequest,
+  ExportProjectRequest,
   GenerateSuggestionsRequest,
   GenerationProgress,
   ImportMaterialRequest,
@@ -277,6 +278,32 @@ export function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.mergeCodes, (request: MergeCodesRequest) =>
     requireProject().mergeCodes(request),
+  );
+
+  handle(IPC_CHANNELS.chooseExportDirectory, async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Escolher pasta para exportar os arquivos',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return result.canceled || result.filePaths.length === 0
+      ? null
+      : result.filePaths[0] ?? null;
+  });
+
+  handle(IPC_CHANNELS.getExportReadiness, () =>
+    requireProject().getExportReadiness(),
+  );
+
+  handle(IPC_CHANNELS.savePrivacyTerms, (terms: string[]) =>
+    requireProject().savePrivacyTerms(terms),
+  );
+
+  handle(IPC_CHANNELS.checkPrivacy, (terms?: string[]) =>
+    requireProject().checkPrivacy(terms),
+  );
+
+  handle(IPC_CHANNELS.exportProject, (request: ExportProjectRequest) =>
+    requireProject().exportProject(request),
   );
 }
 

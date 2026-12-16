@@ -16,6 +16,8 @@ import type {
   CreateManualCodingRequest,
   DialogoBridge,
   EditSuggestionRequest,
+  ExportProjectResult,
+  ExportReadinessView,
   GenerateSuggestionsRequest,
   GenerationProgress,
   GenerationSummary,
@@ -120,6 +122,8 @@ let selectedTreeNodeName: string | null = null;
 let treeBusy = false;
 let treeDragPayload: { nodeType: 'code' | 'category'; nodeId: string } | null =
   null;
+let privacyTermsDirty = false;
+let exportBusy = false;
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -227,6 +231,14 @@ function applyWorkspace(state: WorkspaceState): void {
   resetValidation();
   element('category-tree-panel').hidden = false;
   resetCategoryTree();
+  element('export-panel').hidden = false;
+  privacyTermsDirty = false;
+  element<HTMLTextAreaElement>('export-privacy-terms').value = '';
+  element<HTMLInputElement>('export-dir').value = '';
+  setMessage(element('export-privacy-message'), '', null);
+  setMessage(element('export-message'), '', null);
+  element('export-files-list').hidden = true;
+  element('export-files-list').replaceChildren();
   lastMaterials = state.materials;
   populateGenerationMaterials(state.materials, state.materials[0]?.id ?? null);
   void refreshAiSettings();
@@ -234,6 +246,7 @@ function applyWorkspace(state: WorkspaceState): void {
   void refreshQuarantineBadge();
   void refreshNextCode();
   void refreshCategoryTree();
+  void refreshExportReadiness();
 }
 
 function renderMaterials(materials: MaterialSummary[]): void {
@@ -306,6 +319,7 @@ async function refreshMaterials(preferredId?: string | null): Promise<void> {
       : generationMaterialId;
   populateGenerationMaterials(state.materials, selected);
   await refreshPendingGeneration();
+  void refreshExportReadiness();
 }
 
 function populateGenerationMaterials(
@@ -667,6 +681,7 @@ async function handleGenerateSuggestions(): Promise<void> {
     showGenerationSummary(summary);
     await refreshPendingGeneration();
     void refreshQuarantineBadge();
+    void refreshExportReadiness();
   } catch (error) {
     showError(element('ai-message'), error);
   } finally {
@@ -1183,6 +1198,7 @@ async function saveQuarantineAdjust(): Promise<void> {
     void refreshQuarantineBadge();
     void refreshPendingGeneration();
     void refreshCategoryTree();
+    void refreshExportReadiness();
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
@@ -1215,6 +1231,7 @@ async function discardQuarantineEntry(entry: QuarantineEntryView): Promise<void>
     void refreshQuarantineBadge();
     void refreshPendingGeneration();
     void refreshCategoryTree();
+    void refreshExportReadiness();
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
@@ -2425,6 +2442,7 @@ async function saveManualCoding(): Promise<void> {
       void refreshAuditTrail();
     }
     void refreshCategoryTree();
+    void refreshExportReadiness();
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -2906,6 +2924,7 @@ async function acceptValidationSuggestion(suggestionId: string): Promise<void> {
       void refreshAuditTrail();
     }
     void refreshCategoryTree();
+    void refreshExportReadiness();
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -2926,6 +2945,7 @@ async function rejectValidationSuggestion(suggestionId: string): Promise<void> {
       'success',
     );
     void refreshPendingGeneration();
+    void refreshExportReadiness();
     if (!element('audit-panel').hidden) {
       void refreshAuditTrail();
     }
@@ -2976,6 +2996,7 @@ async function saveValidationEdit(): Promise<void> {
       void refreshAuditTrail();
     }
     void refreshCategoryTree();
+    void refreshExportReadiness();
   } catch (error) {
     showError(element('validation-message'), error);
   } finally {
@@ -3581,6 +3602,7 @@ async function refreshCategoryTree(showConfirmation = false): Promise<void> {
   try {
     const tree = await unwrap(api.getCategoryTree());
     applyCategoryTree(tree);
+    void refreshExportReadiness();
     if (showConfirmation) {
       setTreeMessage(
         `Árvore atualizada: ${tree.totalValidated} Unidade(s) de Registro validada(s) no projeto.`,
@@ -4496,11 +4518,221 @@ function wireEvents(): void {
     element<HTMLDialogElement>('merge-codes-dialog').close();
   });
 
+  element('jump-to-export').addEventListener('click', () => {
+    element('export-panel').hidden = false;
+    void refreshExportReadiness();
+    element('export-panel').scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  });
+  element('choose-export-dir').addEventListener('click', () => {
+    void choosePath('chooseExportDirectory', 'export-dir', 'export-message');
+  });
+  element<HTMLTextAreaElement>('export-privacy-terms').addEventListener(
+    'input',
+    () => {
+      privacyTermsDirty = true;
+    },
+  );
+  element('export-save-terms').addEventListener('click', () => {
+    void handleSavePrivacyTerms();
+  });
+  element('export-check-privacy').addEventListener('click', () => {
+    void handleCheckPrivacy();
+  });
+  element('export-run').addEventListener('click', () => {
+    void handleExportProject();
+  });
+
   document.addEventListener('selectionchange', updateSelectionState);
 }
 
+function privacyTermsFromInput(): string[] {
+  return element<HTMLTextAreaElement>('export-privacy-terms')
+    .value.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function applyExportReadiness(readiness: ExportReadinessView): void {
+  element('export-pending-count').textContent = String(
+    readiness.pendingSuggestionsCount,
+  );
+  element('export-quarantine-count').textContent = String(
+    readiness.pendingQuarantineCount,
+  );
+  element('export-validated-count').textContent = String(
+    readiness.validatedLinksCount,
+  );
+
+  const warning = element('export-readiness-warning');
+  if (
+    readiness.pendingSuggestionsCount > 0 ||
+    readiness.pendingQuarantineCount > 0
+  ) {
+    warning.textContent =
+      `Aviso: ainda há ${readiness.pendingSuggestionsCount} trecho(s) pendente(s) de validação e ` +
+      `${readiness.pendingQuarantineCount} item(ns) na Bandeja de Atenção. ` +
+      'Você pode exportar agora como fotografia do estado atual; apenas vínculos validados entram nos resultados e citações.';
+  } else {
+    warning.textContent =
+      'Nenhum trecho pendente de validação e nenhum item pendente na Bandeja de Atenção.';
+  }
+
+  if (!privacyTermsDirty) {
+    element<HTMLTextAreaElement>('export-privacy-terms').value =
+      readiness.blockedTerms.join('\n');
+  }
+}
+
+async function refreshExportReadiness(): Promise<void> {
+  try {
+    const readiness = await unwrap(api.getExportReadiness());
+    applyExportReadiness(readiness);
+  } catch {
+    // Sem projeto aberto ainda.
+  }
+}
+
+async function handleSavePrivacyTerms(): Promise<void> {
+  if (exportBusy) {
+    return;
+  }
+  setMessage(element('export-privacy-message'), '', null);
+  try {
+    const saved = await unwrap(api.savePrivacyTerms(privacyTermsFromInput()));
+    privacyTermsDirty = false;
+    element<HTMLTextAreaElement>('export-privacy-terms').value = saved.join('\n');
+    setMessage(
+      element('export-privacy-message'),
+      saved.length === 0
+        ? 'Lista de termos proibidos limpa e salva no projeto.'
+        : `Lista salva com ${saved.length} termo(s) proibido(s).`,
+      'success',
+    );
+  } catch (error) {
+    showError(element('export-privacy-message'), error);
+  }
+}
+
+async function handleCheckPrivacy(): Promise<void> {
+  if (exportBusy) {
+    return;
+  }
+  setMessage(element('export-privacy-message'), '', null);
+  try {
+    const terms = privacyTermsFromInput();
+    const check = await unwrap(
+      api.checkPrivacy(terms.length > 0 ? terms : undefined),
+    );
+    if (check.termsCount === 0) {
+      setMessage(
+        element('export-privacy-message'),
+        'Nenhum termo proibido informado na lista para verificação.',
+        'info',
+      );
+      return;
+    }
+    if (check.ok) {
+      setMessage(
+        element('export-privacy-message'),
+        `Nenhum dos ${check.termsCount} termo(s) proibido(s) foi encontrado no projeto. A trava local liberou a exportação.`,
+        'success',
+      );
+      return;
+    }
+    const lines = check.violations
+      .slice(0, 3)
+      .map(
+        (violation) =>
+          `• Termo "${violation.term}" encontrado ${violation.locationLabel} (Unidade de Contexto: ${
+            violation.contextUnitLabel ?? 'não identificada'
+          }) no trecho: "${violation.snippet}"`,
+      );
+    if (check.violations.length > 3) {
+      lines.push(
+        `• E mais ${check.violations.length - 3} ocorrência(s) em outras partes do projeto.`,
+      );
+    }
+    setMessage(
+      element('export-privacy-message'),
+      `Atenção: foram encontradas ${check.violations.length} ocorrência(s) de termos proibidos no projeto:\n${lines.join('\n')}`,
+      'error',
+    );
+  } catch (error) {
+    showError(element('export-privacy-message'), error);
+  }
+}
+
+function renderExportedFiles(result: ExportProjectResult): void {
+  const list = element('export-files-list');
+  list.replaceChildren();
+  for (const file of result.files) {
+    const item = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = file.fileName;
+    const pathSpan = document.createElement('code');
+    pathSpan.textContent = file.filePath;
+    item.append(name, ' — ', pathSpan);
+    list.append(item);
+  }
+  list.hidden = result.files.length === 0;
+}
+
+async function handleExportProject(): Promise<void> {
+  if (exportBusy) {
+    return;
+  }
+  const outputDir = element<HTMLInputElement>('export-dir').value;
+  const button = element<HTMLButtonElement>('export-run');
+  exportBusy = true;
+  button.disabled = true;
+  setMessage(
+    element('export-message'),
+    'Conferindo a trava local de privacidade e gerando os arquivos…',
+    'info',
+  );
+  setMessage(element('export-privacy-message'), '', null);
+  element('export-files-list').hidden = true;
+  element('export-files-list').replaceChildren();
+
+  try {
+    const terms = privacyTermsFromInput();
+    const result = await unwrap(
+      api.exportProject({
+        outputDir,
+        blockedTerms: terms,
+      }),
+    );
+    privacyTermsDirty = false;
+    renderExportedFiles(result);
+    await refreshExportReadiness();
+    setMessage(
+      element('export-message'),
+      `Exportação concluída em ${result.outputDir} com ${result.files.length} arquivo(s) ` +
+        `(${result.validatedLinksCount} vínculo(s) validado(s), ${result.pendingSuggestionsCount} trecho(s) pendente(s), ` +
+        `${result.pendingQuarantineCount} item(ns) na Bandeja de Atenção).`,
+      'success',
+    );
+  } catch (error) {
+    const msg = messageOf(error);
+    showError(element('export-message'), error);
+    if (/trava local de privacidade/i.test(msg)) {
+      setMessage(element('export-privacy-message'), msg, 'error');
+    }
+  } finally {
+    exportBusy = false;
+    button.disabled = false;
+  }
+}
+
 async function choosePath(
-  method: 'chooseProjectSavePath' | 'chooseProjectFile' | 'chooseMaterialFile',
+  method:
+    | 'chooseProjectSavePath'
+    | 'chooseProjectFile'
+    | 'chooseMaterialFile'
+    | 'chooseExportDirectory',
   inputId: string,
   messageId: string,
 ): Promise<void> {

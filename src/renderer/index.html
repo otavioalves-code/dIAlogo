@@ -48,6 +48,14 @@
         >
           Trilha de Auditoria
         </button>
+        <button
+          id="jump-to-export"
+          data-testid="jump-to-export"
+          type="button"
+          class="secondary"
+        >
+          Exportar
+        </button>
       </nav>
       <div id="project-chip" class="project-chip" hidden>
         <span id="project-title-chip"></span>
@@ -1146,6 +1154,155 @@
             aria-live="polite"
           ></p>
           <div id="context-units" data-testid="context-units"></div>
+        </section>
+
+        <section
+          id="export-panel"
+          data-testid="export-panel"
+          class="panel export-panel"
+          hidden
+        >
+          <h2>Exportar resultados e cópia portátil (etapa 7)</h2>
+          <p class="hint">
+            Exporte a qualquer momento como fotografia do estado atual do projeto
+            <code>.dialogo.sqlite</code>. Nenhum dado é enviado para serviços externos.
+          </p>
+
+          <div class="summary-grid">
+            <div class="summary-card">
+              <span
+                class="summary-value"
+                id="export-pending-count"
+                data-testid="export-pending-count"
+                >0</span
+              >
+              <span class="summary-label">trechos pendentes de decisão</span>
+            </div>
+            <div class="summary-card">
+              <span
+                class="summary-value"
+                id="export-quarantine-count"
+                data-testid="export-quarantine-count"
+                >0</span
+              >
+              <span class="summary-label">itens na Bandeja de Atenção</span>
+            </div>
+            <div class="summary-card">
+              <span
+                class="summary-value"
+                id="export-validated-count"
+                data-testid="export-validated-count"
+                >0</span
+              >
+              <span class="summary-label">vínculos validados</span>
+            </div>
+          </div>
+
+          <p
+            id="export-readiness-warning"
+            data-testid="export-readiness-warning"
+            class="notice-inline"
+            role="status"
+            aria-live="polite"
+          ></p>
+
+          <div class="export-privacy-box">
+            <h3>Trava local de privacidade pré-exportação</h3>
+            <p class="hint">
+              Antes de gerar qualquer arquivo, o aplicativo confere o projeto inteiro
+              (materiais, objetivo, notas, sugestões, Bandeja de Atenção, códigos,
+              categorias e trilha de auditoria) e bloqueia a exportação se encontrar
+              qualquer termo abaixo. Digite <strong>um termo por linha</strong>
+              (nomes com vírgula, como <code>Silva, Maria</code>, permanecem inteiros).
+              Para remover a trava, apague os termos e clique em
+              <strong>Salvar termos proibidos</strong>: limpar a caixa sem salvar
+              mantém a lista salva.
+            </p>
+            <div class="field">
+              <label for="export-privacy-terms"
+                >Lista de termos proibidos (nomes, cidades, instituições, apelidos)</label
+              >
+              <textarea
+                id="export-privacy-terms"
+                data-testid="export-privacy-terms"
+                rows="4"
+                placeholder="Um termo por linha. Exemplo:&#10;Silva, Maria&#10;Hospital Central&#10;Campinas"
+              ></textarea>
+            </div>
+            <div class="row">
+              <button
+                id="export-save-terms"
+                data-testid="export-save-terms"
+                type="button"
+                class="secondary"
+              >
+                Salvar termos proibidos
+              </button>
+              <button
+                id="export-check-privacy"
+                data-testid="export-check-privacy"
+                type="button"
+                class="secondary"
+              >
+                Verificar privacidade agora
+              </button>
+            </div>
+            <p
+              id="export-privacy-message"
+              data-testid="export-privacy-message"
+              class="message export-message-multiline"
+              role="alert"
+              aria-live="polite"
+            ></p>
+          </div>
+
+          <div class="field">
+            <label for="export-dir">Pasta de destino da exportação</label>
+            <div class="row">
+              <input
+                id="export-dir"
+                data-testid="export-dir"
+                type="text"
+                placeholder="C:\Users\voce\Documents\exportacao-dialogo"
+                autocomplete="off"
+              />
+              <button
+                id="choose-export-dir"
+                data-testid="choose-export-dir"
+                type="button"
+                class="secondary"
+              >
+                Escolher pasta…
+              </button>
+            </div>
+          </div>
+
+          <p class="hint">
+            Serão gerados 5 arquivos na pasta escolhida:
+            <code>dialogo-relatorio-pesquisa.docx</code>,
+            <code>dialogo-anexo-auditoria.docx</code>,
+            <code>dialogo-matriz-codificacao.csv</code>,
+            <code>dialogo-frequencias.csv</code> e
+            <code>dialogo-projeto.json</code>.
+          </p>
+
+          <button id="export-run" data-testid="export-run" type="button">
+            Exportar arquivos
+          </button>
+
+          <p
+            id="export-message"
+            data-testid="export-message"
+            class="message export-message-multiline"
+            role="alert"
+            aria-live="polite"
+          ></p>
+          <ul
+            id="export-files-list"
+            data-testid="export-files-list"
+            class="export-files-list"
+            hidden
+          ></ul>
         </section>
       </section>
     </main>

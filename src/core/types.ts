@@ -420,6 +420,57 @@ export interface MergeCodesRequest {
   targetCodeId: string;
 }
 
+export interface PrivacyViolation {
+  term: string;
+  locationLabel: string;
+  contextUnitLabel: string | null;
+  snippet: string;
+}
+
+export interface PrivacyCheckResult {
+  ok: boolean;
+  termsCount: number;
+  violations: PrivacyViolation[];
+}
+
+export interface ExportReadinessView {
+  materialsCount: number;
+  pendingSuggestionsCount: number;
+  pendingQuarantineCount: number;
+  validatedUnitsCount: number;
+  validatedLinksCount: number;
+  blockedTerms: string[];
+}
+
+export interface ExportProjectRequest {
+  outputDir: string;
+  /** Lista opcional de termos proibidos para atualizar antes de verificar/exportar. */
+  blockedTerms?: string[];
+}
+
+export type ExportedFileKind =
+  | 'report_docx'
+  | 'audit_docx'
+  | 'matrix_csv'
+  | 'frequencies_csv'
+  | 'project_json';
+
+export interface ExportedFileInfo {
+  kind: ExportedFileKind;
+  fileName: string;
+  filePath: string;
+}
+
+export interface ExportProjectResult {
+  outputDir: string;
+  exportedAt: string;
+  appVersion: string;
+  pendingSuggestionsCount: number;
+  pendingQuarantineCount: number;
+  validatedLinksCount: number;
+  files: ExportedFileInfo[];
+}
+
 export type Result<T> =
   | { ok: true; value: T }
   | { ok: false; message: string };
@@ -492,4 +543,9 @@ export interface DialogoBridge {
   ): Promise<Result<CategoryTreeView>>;
   renameCode(request: RenameCodeRequest): Promise<Result<CategoryTreeView>>;
   mergeCodes(request: MergeCodesRequest): Promise<Result<CategoryTreeView>>;
+  chooseExportDirectory(): Promise<Result<string | null>>;
+  getExportReadiness(): Promise<Result<ExportReadinessView>>;
+  savePrivacyTerms(terms: string[]): Promise<Result<string[]>>;
+  checkPrivacy(terms?: string[]): Promise<Result<PrivacyCheckResult>>;
+  exportProject(request: ExportProjectRequest): Promise<Result<ExportProjectResult>>;
 }

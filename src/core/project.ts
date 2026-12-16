@@ -42,6 +42,12 @@ import {
   moveCategoryNode,
   renameCode,
 } from './category-tree';
+import { getExportReadiness } from './export-data';
+import { exportProjectFiles } from './export';
+import {
+  checkProjectPrivacy,
+  savePrivacyBlockedTerms,
+} from './privacy';
 import type {
   AdjustQuarantineRequest,
   AdjustQuarantineResult,
@@ -55,6 +61,9 @@ import type {
   CreateManualCodingRequest,
   CreateProjectRequest,
   EditSuggestionRequest,
+  ExportProjectRequest,
+  ExportProjectResult,
+  ExportReadinessView,
   GenerateSuggestionsRequest,
   GenerationProgress,
   GenerationSummary,
@@ -63,6 +72,7 @@ import type {
   MergeCodesRequest,
   MoveCategoryNodeRequest,
   PendingGenerationState,
+  PrivacyCheckResult,
   ProjectDetails,
   QuarantineEntryView,
   RenameCodeRequest,
@@ -503,6 +513,24 @@ export class DialogoProject {
 
   mergeCodes(request: MergeCodesRequest): CategoryTreeView {
     return mergeCodes(this.db, this.projectId, request);
+  }
+
+  getExportReadiness(): ExportReadinessView {
+    return getExportReadiness(this.db, this.projectId);
+  }
+
+  savePrivacyTerms(terms: string[]): string[] {
+    return savePrivacyBlockedTerms(this.db, this.projectId, terms);
+  }
+
+  checkPrivacy(terms?: string[]): PrivacyCheckResult {
+    return checkProjectPrivacy(this.db, this.projectId, terms);
+  }
+
+  async exportProject(
+    request: ExportProjectRequest,
+  ): Promise<ExportProjectResult> {
+    return exportProjectFiles(this.db, this.projectId, request);
   }
 
   getStorageDiagnostics(): StorageDiagnostics {

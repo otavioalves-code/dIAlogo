@@ -1,11 +1,12 @@
 # dIAlogo
 
 Aplicativo desktop local de apoio à Análise de Conteúdo segundo Laurence Bardin,
-com protagonismo do pesquisador. O MVP será construído em fatias; esta entrega
-cobre as **etapas 1 a 6** do fluxo: criar/reabrir projeto, importar Material de
-Pesquisa, revisar a divisão inicial em Unidades de Contexto, gerar sugestões com
-IA, conferir o resumo, validar cada sugestão na fila guiada em painel dividido e
-reorganizar a árvore de Categorias, Subcategorias e Códigos.
+com protagonismo do pesquisador. O MVP cobre todas as **etapas 1 a 7** do fluxo:
+criar/reabrir projeto, importar Material de Pesquisa, revisar a divisão inicial
+em Unidades de Contexto, gerar sugestões com IA, conferir o resumo, validar
+cada sugestão na fila guiada em painel dividido, reorganizar a árvore de
+Categorias, Subcategorias e Códigos, executar a trava local de privacidade e
+exportar os resultados científicos e portáteis.
 
 > **Privacidade:** use somente dados fictícios, sintéticos ou anonimizados.
 > O dIAlogo não anonimiza textos automaticamente e não envia dados para
@@ -106,6 +107,31 @@ npm start
     para…**. **Renomear Código** preserva os vínculos e **Fundir Código** transfere
     os trechos para o destino em uma única transação, sem duplicar vínculos.
     Renomeações e movimentações também ficam na trilha de auditoria.
+15. A tela **Exportar (etapa 7)** permite exportar a qualquer momento como
+    fotografia do estado atual, exibindo antes as contagens explícitas de
+    trechos pendentes de decisão, itens na Bandeja de Atenção e vínculos
+    validados. A **trava local de privacidade** permite cadastrar termos
+    proibidos (um por linha, preservando vírgulas em nomes como `Silva, Maria`)
+    e varre **todo o projeto** (materiais, objetivo, notas, sugestões, Bandeja
+    de Atenção, Códigos, Categorias e trilha de auditoria) antes de gerar
+    qualquer arquivo, sem enviar dados para fora. Para remover a trava, apague
+    os termos e clique em **Salvar termos proibidos** (limpar a caixa sem salvar
+    mantém a lista salva). Quando aprovada, a exportação grava na pasta escolhida:
+    - `dialogo-relatorio-pesquisa.docx`: 4 seções fixas (Identificação com
+      `SHA-256` e versão do app; Como a análise foi feita com tamanho dos lotes,
+      total de sugestões, placar e aviso de protagonismo do pesquisador;
+      Resultados `Categoria > Subcategoria > Código` calculados apenas sobre
+      vínculos validados; Citações agrupadas por categoria com trecho em
+      destaque, Unidade de Contexto completa e identificador `E01 · CU-003`,
+      omitindo pendentes, rejeitados e quarentena).
+    - `dialogo-anexo-auditoria.docx`: tabela cronológica de decisões (proposta,
+      justificativa, decisão e alterações nas edições) e registro completo da
+      Bandeja de Atenção com seus desfechos.
+    - `dialogo-matriz-codificacao.csv` e `dialogo-frequencias.csv`: RFC 4180,
+      separador `;`, UTF-8 com BOM (`start_offset`/`end_offset` locais e
+      frequências exatas).
+    - `dialogo-projeto.json`: RFC 8259, UTF-8 sem BOM, com entidades, hierarquia
+      e vínculos estáveis.
 
 Os quatro provedores usam **Structured Outputs** com o mesmo contrato JSON
 Schema Draft 2020-12 portátil. O texto do material é escapado dentro de tags XML
@@ -213,19 +239,19 @@ tests/
 - As preferências de IA ficam no diretório de dados do aplicativo. A chave é
   criptografada com `safeStorage`; quando o sistema não oferece armazenamento
   seguro, ela pode ser usada apenas naquela geração, sem ser guardada.
+- A exportação e a trava de privacidade (etapa 7) ficam em `src/core/privacy.ts`,
+  `src/core/export-data.ts`, `src/core/export-docx.ts` e `src/core/export.ts`,
+  orquestradas por `DialogoProject`. A trava verifica localmente todas as
+  entidades do projeto antes de gravar qualquer arquivo em disco.
 
 ## Escopo atual
 
-Incluído: etapas 1 a 6 (projeto, importação, recortes manuais, geração de
+Incluído: etapas 1 a 7 (projeto, importação, recortes manuais, geração de
 sugestões com IA, quarentena, resumo da geração, fila guiada de validação com
 persistência, árvore de categorias com inspeção de trechos, movimentação,
-renomeação e fusão de Códigos), codificação manual direta na fila guiada e
-Gaveta da árvore com busca e criação de Categorias, Subcategorias e Códigos a
-priori (issue #12), e telas transversais (Bandeja de Atenção completa com
-comparação lado a lado, `Ver no texto`, ajuste manual validado e descarte
-auditável, além da Trilha de Auditoria cronológica).
-
-Fora desta entrega: trava de privacidade e exportação (issue #15).
+renomeação e fusão de Códigos, codificação manual direta, Gaveta da árvore,
+Bandeja de Atenção, Trilha de Auditoria, trava local de privacidade em todo o
+projeto e exportação em `.docx`, `.csv` e `.json` — issue #15).
 
 Limitação conhecida (issue #12): a fila guiada só lista Unidades de Contexto que
 têm sugestão da IA ou codificação manual já gravada. Uma Unidade de Contexto que
@@ -249,4 +275,7 @@ editando e rejeitando sugestões, codificar manualmente um trecho, criar e usar
 Categorias e Códigos pela Gaveta da árvore, reabrir um cartão pelo grifo, abrir a árvore de
 categorias, inspecionar trechos, arrastar ou mover um Código, renomear e fundir
 Códigos e reabrir o arquivo `.dialogo.sqlite` para conferir decisões, vínculos e
-auditoria.
+auditoria. Na etapa 7, conferir as contagens de pendências, testar o bloqueio da
+trava local de privacidade com um termo presente no projeto, limpar o termo,
+exportar para uma pasta e abrir os cinco arquivos gerados (`.docx` no Word ou
+LibreOffice, `.csv` no Excel em português e `.json` em editor UTF-8).

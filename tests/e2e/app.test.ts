@@ -1,4 +1,6 @@
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import JSZip from 'jszip';
 import {
   _electron as electron,
   type ElectronApplication,
@@ -25,6 +27,10 @@ let validationProjectFile = '';
 let validationUserData = '';
 let transversalProjectFile = '';
 let transversalUserData = '';
+let exportProjectFile = '';
+let exportUserData = '';
+let exportTxtPath = '';
+let exportOutputDir = '';
 let txtPath = '';
 let docxPath = '';
 let fallbackPath = '';
@@ -118,11 +124,15 @@ beforeAll(async () => {
   generationUserData = tempDir('dialogo-e2e-userdata-');
   validationUserData = tempDir('dialogo-e2e-validacao-');
   transversalUserData = tempDir('dialogo-e2e-transversal-');
+  exportUserData = tempDir('dialogo-e2e-export-');
   projectFile = newProjectFile(directory, 'pesquisa-sintetica');
   generationProjectFile = newProjectFile(directory, 'pipeline-bardin');
   validationProjectFile = newProjectFile(directory, 'validacao-guiada');
   transversalProjectFile = newProjectFile(directory, 'telas-transversais');
+  exportProjectFile = newProjectFile(directory, 'exportacao-cientifica');
+  exportOutputDir = path.join(directory, 'saida-exportacao-e2e');
   txtPath = writeTxt(directory, 'entrevista-1.txt', SYNTHETIC_TXT);
+  exportTxtPath = writeTxt(directory, 'e01-sintetico.txt', SYNTHETIC_TXT);
   docxPath = await writeDocx(directory, 'entrevista-2.docx', SYNTHETIC_DOCX_PARAGRAPHS);
   fallbackPath = writeTxt(directory, 'relato-3.txt', SYNTHETIC_PARAGRAPH_TXT);
 });
@@ -139,6 +149,7 @@ afterAll(async () => {
   rmSync(generationUserData, { recursive: true, force: true });
   rmSync(validationUserData, { recursive: true, force: true });
   rmSync(transversalUserData, { recursive: true, force: true });
+  rmSync(exportUserData, { recursive: true, force: true });
 });
 
 describe('janela Electron ponta a ponta', () => {
@@ -3164,6 +3175,291 @@ describe('janela Electron ponta a ponta', () => {
       } finally {
         db.close();
       }
+    } finally {
+      if (app) {
+        try {
+          await app.close();
+        } catch {
+          // O aplicativo já pode ter sido fechado pelo teste.
+        }
+      }
+    }
+  });
+
+  it('bloqueia pela trava de privacidade, avisa pendências e exporta .docx, .csv (BOM e ;) e .json sobre E01_SINTETICO (Issue #15)', async () => {
+    let app: ElectronApplication | null = null;
+    try {
+      const launched = await launch({
+        env: { DIALOGO_AI_SIMULATOR: '1' },
+        userDataDir: exportUserData,
+      });
+      app = launched.app;
+      const { page } = launched;
+
+      const httpRequests: string[] = [];
+      page.on('request', (request) => {
+        if (/^https?:/i.test(request.url())) {
+          httpRequests.push(request.url());
+        }
+      });
+
+      // 1) Cria projeto e importa E01_SINTETICO
+      await page.getByTestId('project-path').fill(exportProjectFile);
+      await page.getByTestId('project-title').fill('Exportação Científica E2E');
+      await page
+        .getByTestId('project-objective')
+        .fill('Analisar acolhimento e continuidade com dados sintéticos.');
+      await page
+        .getByTestId('project-notes')
+        .fill('Análise de Conteúdo segundo Bardin.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('anonymization-ack').check();
+
+      await page.getByTestId('material-path').fill(exportTxtPath);
+      await page.getByTestId('material-code').fill('E01_SINTETICO');
+      await page.getByTestId('material-title').fill('Entrevista E01_SINTETICO');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-sha-E01_SINTETICO"]');
+      const expectedSha = await page
+        .getByTestId('material-sha-E01_SINTETICO')
+        .textContent();
+      expect(expectedSha).toMatch(/^[0-9a-f]{64}$/);
+
+      // 2) Gera sugestões com o simulador (2 sugestões + 1 item em quarentena)
+      await page.getByTestId('ai-provider').selectOption('local');
+      await page.getByTestId('ai-model').fill('modelo-simulado-export');
+      await page.getByTestId('ai-base-url').fill('http://localhost:11434/v1');
+      await page.getByTestId('ai-batch-size').selectOption('5');
+      await page.getByTestId('generate-suggestions').click();
+      await page.waitForSelector('[data-testid="generation-summary"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+
+      // Confere os avisos e contagens de pendências antes de validar
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="export-pending-count"]')
+            ?.textContent === '2' &&
+          document.querySelector('[data-testid="export-quarantine-count"]')
+            ?.textContent === '1',
+      );
+      expect(
+        await page.getByTestId('export-readiness-warning').textContent(),
+      ).toContain('2 trecho(s) pendente(s)');
+      expect(
+        await page.getByTestId('export-readiness-warning').textContent(),
+      ).toContain('1 item(ns) na Bandeja de Atenção');
+
+      // 3) Valida: aceita a 1ª sugestão e edita a 2ª
+      await page.getByTestId('start-validation').click();
+      await page.waitForSelector('[data-testid="validation-panel"]', {
+        state: 'visible',
+      });
+      await page.getByTestId('validation-accept').first().click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-accepted"]')
+            ?.textContent === '1',
+      );
+
+      await page.getByTestId('validation-next').click();
+      await page.getByTestId('validation-edit').first().click();
+      await page
+        .getByTestId('validation-edit-code')
+        .fill('Escuta na recepção');
+      await page
+        .getByTestId('validation-edit-category')
+        .fill('Organização do cuidado');
+      await page
+        .getByTestId('validation-edit-subcategory')
+        .fill('Porta de entrada');
+      await page.getByTestId('validation-save-edit').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="validation-score-edited"]')
+            ?.textContent === '1',
+      );
+
+      // Contagens do painel Exportar atualizam automaticamente após as decisões
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="export-pending-count"]')
+            ?.textContent === '0' &&
+          document.querySelector('[data-testid="export-quarantine-count"]')
+            ?.textContent === '1' &&
+          document.querySelector('[data-testid="export-validated-count"]')
+            ?.textContent === '2',
+      );
+
+      // 4) Testa a trava de privacidade bloqueando a exportação antes de gerar arquivos
+      await page.getByTestId('jump-to-export').click();
+      await page
+        .getByTestId('export-privacy-terms')
+        .fill('Silva, Maria\nrecepção');
+      await page.getByTestId('export-save-terms').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="export-privacy-message"]')
+            ?.textContent?.includes('2 termo(s) proibido(s)') === true,
+      );
+
+      const blockedDir = path.join(exportOutputDir, 'bloqueada');
+      await page.getByTestId('export-dir').fill(blockedDir);
+      await page.getByTestId('export-run').click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="export-message"]')
+            ?.textContent?.includes('trava local de privacidade') === true,
+      );
+      const blockMessage = await page.getByTestId('export-message').textContent();
+      expect(blockMessage).toContain('recepção');
+      expect(blockMessage).toContain('E01_SINTETICO · CU-002');
+      expect(existsSync(blockedDir)).toBe(false);
+
+      // 5) Atualiza a lista sem ocorrências reais e exporta os 5 arquivos
+      await page.getByTestId('export-privacy-terms').fill('Termo Inexistente');
+      await page.getByTestId('export-save-terms').click();
+      await page.getByTestId('export-dir').fill(exportOutputDir);
+      await page.getByTestId('export-run').click();
+      await page.waitForSelector('[data-testid="export-files-list"]', {
+        state: 'visible',
+        timeout: 30000,
+      });
+
+      const exportedItems = await page
+        .locator('[data-testid="export-files-list"] li')
+        .allTextContents();
+      expect(exportedItems).toHaveLength(5);
+      expect(httpRequests).toHaveLength(0);
+
+      // 6) Lê e verifica o conteúdo real dos 5 arquivos gerados
+      const readDocx = async (name: string): Promise<string> => {
+        const zip = await JSZip.loadAsync(
+          readFileSync(path.join(exportOutputDir, name)),
+        );
+        const xml = await zip.file('word/document.xml')?.async('string');
+        expect(xml).toBeTruthy();
+        return xml!.replace(/<[^>]+>/g, ' ');
+      };
+
+      const reportText = await readDocx('dialogo-relatorio-pesquisa.docx');
+      const s1 = reportText.indexOf('1. Identificação');
+      const s2 = reportText.indexOf('2. Como a análise foi feita');
+      const s3 = reportText.indexOf('3. Resultados');
+      const s4 = reportText.indexOf('4. Citações agrupadas por categoria');
+      expect(s1).toBeGreaterThanOrEqual(0);
+      expect(s2).toBeGreaterThan(s1);
+      expect(s3).toBeGreaterThan(s2);
+      expect(s4).toBeGreaterThan(s3);
+      expect(reportText).toContain(expectedSha!);
+      expect(reportText).toContain('E01_SINTETICO · CU-001');
+      expect(reportText).toContain('E01_SINTETICO · CU-002');
+      expect(reportText).not.toContain('Trecho reformulado pela IA');
+
+      const annexText = await readDocx('dialogo-anexo-auditoria.docx');
+      expect(annexText).toContain('1. Tabela cronológica de decisões');
+      expect(annexText).toContain('2. Bandeja de Atenção (Quarentena)');
+      expect(annexText).toContain('Sugestão editada');
+      expect(annexText).toContain('Escuta na recepção');
+      expect(annexText).toContain('Trecho reformulado pela IA');
+
+      const parseCsv = (bytes: Buffer): string[][] => {
+        expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+        const text = bytes.subarray(3).toString('utf8');
+        const rows: string[][] = [];
+        let row: string[] = [];
+        let field = '';
+        let inQuotes = false;
+        for (let i = 0; i < text.length; i += 1) {
+          const ch = text[i]!;
+          if (inQuotes) {
+            if (ch === '"' && text[i + 1] === '"') {
+              field += '"';
+              i += 1;
+            } else if (ch === '"') {
+              inQuotes = false;
+            } else {
+              field += ch;
+            }
+          } else if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ';') {
+            row.push(field);
+            field = '';
+          } else if (ch === '\r' && text[i + 1] === '\n') {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = '';
+            i += 1;
+          } else {
+            field += ch;
+          }
+        }
+        if (field.length > 0 || row.length > 0) {
+          row.push(field);
+          rows.push(row);
+        }
+        return rows;
+      };
+
+      const matrixBytes = readFileSync(
+        path.join(exportOutputDir, 'dialogo-matriz-codificacao.csv'),
+      );
+      const matrixRows = parseCsv(matrixBytes);
+      expect(matrixRows).toHaveLength(3);
+      expect(matrixRows[0]).toEqual([
+        'material',
+        'context_unit_id',
+        'start_offset',
+        'end_offset',
+        'texto_trecho',
+        'codigo',
+        'categoria',
+        'subcategoria',
+        'data_decisao',
+      ]);
+      expect(matrixRows[1]![0]).toBe('E01_SINTETICO');
+      expect(matrixRows[1]![1]).toBe('CU-001');
+      expect(matrixRows[2]![0]).toBe('E01_SINTETICO');
+      expect(matrixRows[2]![1]).toBe('CU-002');
+      expect(matrixRows[2]![5]).toBe('Escuta na recepção');
+
+      const freqBytes = readFileSync(
+        path.join(exportOutputDir, 'dialogo-frequencias.csv'),
+      );
+      const freqRows = parseCsv(freqBytes);
+      expect(freqRows).toHaveLength(3);
+      expect(freqRows[0]).toEqual([
+        'categoria',
+        'subcategoria',
+        'codigo',
+        'contagem',
+        'porcentagem',
+      ]);
+      expect(freqRows[1]!.slice(3)).toEqual(['1', '50.00']);
+      expect(freqRows[2]!.slice(3)).toEqual(['1', '50.00']);
+
+      const jsonBytes = readFileSync(
+        path.join(exportOutputDir, 'dialogo-projeto.json'),
+      );
+      expect(
+        jsonBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])),
+      ).toBe(false);
+      const jsonObj = JSON.parse(jsonBytes.toString('utf8')) as {
+        unit_codes: unknown[];
+        research_materials: Array<{ external_code: string }>;
+        quarantined_suggestions: unknown[];
+      };
+      expect(jsonObj.research_materials[0]?.external_code).toBe('E01_SINTETICO');
+      expect(jsonObj.unit_codes).toHaveLength(2);
+      expect(jsonObj.quarantined_suggestions).toHaveLength(1);
     } finally {
       if (app) {
         try {
