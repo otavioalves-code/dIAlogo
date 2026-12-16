@@ -365,6 +365,9 @@ export async function buildResearchReportDocx(
       (sum, row) => sum + row.count,
       0,
     );
+    const roundedPercentageTotal = snapshot.frequencyRows
+      .reduce((sum, row) => sum + Number(row.percentage.toFixed(2)), 0)
+      .toFixed(2);
     children.push(
       bodyParagraph(
         `Frequências calculadas exclusivamente sobre os ${totalCount} vínculo(s) validado(s) do projeto (sugestões pendentes, rejeitadas e itens em quarentena são omitidos).`,
@@ -391,7 +394,14 @@ export async function buildResearchReportDocx(
             String(row.count),
             `${row.percentage.toFixed(2)}%`,
           ]),
-          ['Total', '—', '—', 'Todos os vínculos validados', String(totalCount), '100.00%'],
+          [
+            'Total',
+            '—',
+            '—',
+            'Todos os vínculos validados',
+            String(totalCount),
+            `${roundedPercentageTotal}%`,
+          ],
         ],
         [18, 16, 18, 28, 10, 10],
       ),

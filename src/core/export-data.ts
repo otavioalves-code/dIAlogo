@@ -186,6 +186,7 @@ export interface ValidatedLinkExportRow {
 
 export interface CodeFrequencyRow {
   codeId: string;
+  categoryId: string | null;
   categoryName: string;
   subcategoryName: string;
   codeName: string;
@@ -272,9 +273,8 @@ export function getExportReadiness(
   const pendingSuggestionsCount = scalarCount(
     db,
     `SELECT COUNT(*) AS n
-     FROM registration_units ru
-     JOIN research_materials m ON m.id = ru.research_material_id
-     WHERE m.project_id = ? AND ru.review_status = 'pendente_ia'`,
+     FROM ai_suggestions
+     WHERE project_id = ? AND decision_status = 'pendente'`,
     projectId,
   );
   const pendingQuarantineCount = scalarCount(
@@ -935,6 +935,7 @@ export function collectExportSnapshot(
     } else {
       freqMap.set(link.codeId, {
         codeId: link.codeId,
+        categoryId: link.categoryId,
         categoryName: link.categoryName,
         subcategoryName: link.subcategoryName,
         codeName: link.codeName,
@@ -975,22 +976,30 @@ export function collectExportSnapshot(
     });
 
   const groupMap = new Map<string, ValidatedLinkExportRow[]>();
-  const orderedCategoryNames = [
+  const orderedCategoryKeys = [
     ...new Set(
-      frequencyRows.map((row) => row.categoryName || 'Sem categoria'),
+      frequencyRows.map((row) => row.categoryId ?? '__sem_categoria__'),
     ),
   ];
-  for (const catName of orderedCategoryNames) {
-    groupMap.set(catName, []);
+  for (const categoryKey of orderedCategoryKeys) {
+    groupMap.set(categoryKey, []);
   }
   for (const link of validatedLinks) {
-    const key = link.categoryName || 'Sem categoria';
+    const key = link.categoryId ?? '__sem_categoria__';
     const list = groupMap.get(key) ?? [];
     list.push(link);
     groupMap.set(key, list);
   }
   const quoteGroups: QuoteGroup[] = Array.from(groupMap.entries()).map(
-    ([categoryName, quotes]) => ({ categoryName, quotes }),
+    ([categoryKey, quotes]) => ({
+      categoryName:
+        quotes[0]?.categoryName ||
+        frequencyRows.find(
+          (row) => (row.categoryId ?? '__sem_categoria__') === categoryKey,
+        )?.categoryName ||
+        'Sem categoria',
+      quotes,
+    }),
   );
 
   const suggestionsById = new Map(

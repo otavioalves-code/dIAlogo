@@ -3,6 +3,7 @@ import { inTransaction } from './database';
 import { createId } from './ids';
 import { UserFacingError } from './errors';
 import { displayContextUnitId } from './context-units';
+import { utf16OffsetToCodePoint } from './text-offsets';
 import type { PrivacyCheckResult, PrivacyViolation } from './types';
 
 function escapeRegExp(value: string): string {
@@ -16,12 +17,23 @@ function collapseWhitespace(value: string): string {
 function buildSnippet(text: string, matchIndex: number, matchLength: number): string {
   const windowBefore = 38;
   const windowAfter = 38;
-  const start = Math.max(0, matchIndex - windowBefore);
-  const end = Math.min(text.length, matchIndex + matchLength + windowAfter);
-  const rawSlice = collapseWhitespace(text.slice(start, end)).trim();
+  let start = Math.max(0, matchIndex - windowBefore);
+  let end = Math.min(text.length, matchIndex + matchLength + windowAfter);
+  const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+  if (start > 0 && isLowSurrogate(text.charCodeAt(start))) {
+    start -= 1;
+  }
+  if (end < text.length && isLowSurrogate(text.charCodeAt(end))) {
+    end += 1;
+  }
+  const matched = text.slice(matchIndex, matchIndex + matchLength);
+  const before = collapseWhitespace(text.slice(start, matchIndex)).trimStart();
+  const after = collapseWhitespace(
+    text.slice(matchIndex + matchLength, end),
+  ).trimEnd();
   const prefix = start > 0 ? '…' : '';
   const suffix = end < text.length ? '…' : '';
-  return `${prefix}${rawSlice}${suffix}`;
+  return `${prefix}${before}${matched}${after}${suffix}`;
 }
 
 function collectJsonStringValues(value: unknown, out: string[]): void {
@@ -125,10 +137,17 @@ export function savePrivacyBlockedTerms(
   return normalized;
 }
 
+interface ContextRange {
+  startOffset: number;
+  endOffset: number;
+  label: string;
+}
+
 interface SearchTarget {
   text: string;
   locationLabel: string;
   contextUnitLabel: string | null;
+  contextRanges?: ContextRange[];
 }
 
 interface CompiledTerm {
@@ -144,7 +163,8 @@ function collectSearchTargets(
 
   const contextRows = db
     .prepare(
-      `SELECT cu.id, cu.sequence_num, cu.excerpt_text, m.external_code
+      `SELECT cu.id, cu.sequence_num, cu.start_offset,
+              cu.end_offset, m.external_code
        FROM context_units cu
        JOIN research_materials m ON m.id = cu.research_material_id
        WHERE m.project_id = ?
@@ -153,23 +173,26 @@ function collectSearchTargets(
     .all(projectId) as Array<{
     id: string;
     sequence_num: number;
-    excerpt_text: string;
+    start_offset: number;
+    end_offset: number;
     external_code: string;
   }>;
 
   const contextLabelsById = new Map<string, string>();
-  const materialsWithUnits = new Set<string>();
+  const contextRangesByCode = new Map<string, ContextRange[]>();
   for (const row of contextRows) {
-    const label = `${String(row.external_code)} · ${displayContextUnitId(
+    const externalCode = String(row.external_code);
+    const label = `${externalCode} · ${displayContextUnitId(
       Number(row.sequence_num),
     )}`;
     contextLabelsById.set(String(row.id), label);
-    materialsWithUnits.add(String(row.external_code));
-    targets.push({
-      text: String(row.excerpt_text),
-      locationLabel: `no texto do material ${String(row.external_code)}`,
-      contextUnitLabel: label,
+    const ranges = contextRangesByCode.get(externalCode) ?? [];
+    ranges.push({
+      startOffset: Number(row.start_offset),
+      endOffset: Number(row.end_offset),
+      label,
     });
+    contextRangesByCode.set(externalCode, ranges);
   }
 
   const materialRows = db
@@ -206,13 +229,14 @@ function collectSearchTargets(
         contextUnitLabel: null,
       });
     }
-    if (!materialsWithUnits.has(code)) {
-      targets.push({
-        text: String(row.content_text),
-        locationLabel: `no texto do material ${code}`,
-        contextUnitLabel: null,
-      });
-    }
+    // O texto integral do material é conferido sempre, inclusive para detectar
+    // termos partidos entre duas Unidades de Contexto.
+    targets.push({
+      text: String(row.content_text),
+      locationLabel: `no texto do material ${code}`,
+      contextUnitLabel: null,
+      contextRanges: contextRangesByCode.get(code) ?? [],
+    });
   }
 
   const projectRow = db
@@ -459,7 +483,7 @@ export function findPrivacyViolations(
   }
   const compiled: CompiledTerm[] = normalized.map((term) => ({
     term,
-    regex: new RegExp(escapeRegExp(term), 'iu'),
+    regex: new RegExp(escapeRegExp(term), 'giu'),
   }));
   const targets = collectSearchTargets(db, projectId);
   const violations: PrivacyViolation[] = [];
@@ -470,12 +494,37 @@ export function findPrivacyViolations(
     }
     const textNfc = target.text.normalize('NFC');
     for (const entry of compiled) {
-      const match = entry.regex.exec(textNfc);
-      if (match && match.index !== undefined) {
+      entry.regex.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = entry.regex.exec(textNfc)) !== null) {
+        if (match[0].length === 0) {
+          entry.regex.lastIndex += 1;
+          continue;
+        }
+        let contextUnitLabel = target.contextUnitLabel;
+        if (
+          !contextUnitLabel &&
+          target.contextRanges &&
+          target.contextRanges.length > 0
+        ) {
+          const startCodePoint = utf16OffsetToCodePoint(textNfc, match.index);
+          const endCodePoint = utf16OffsetToCodePoint(
+            textNfc,
+            match.index + match[0].length,
+          );
+          const range = target.contextRanges.find(
+            (candidate) =>
+              startCodePoint >= candidate.startOffset &&
+              endCodePoint <= candidate.endOffset,
+          );
+          if (range) {
+            contextUnitLabel = range.label;
+          }
+        }
         violations.push({
           term: entry.term,
           locationLabel: target.locationLabel,
-          contextUnitLabel: target.contextUnitLabel,
+          contextUnitLabel,
           snippet: buildSnippet(textNfc, match.index, match[0].length),
         });
       }

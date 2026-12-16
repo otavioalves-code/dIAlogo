@@ -213,6 +213,39 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     expect(reportText).not.toContain('Continuidade do cuidado');
   });
 
+  it('detecta termo proibido mesmo quando uma divisória o reparte entre duas Unidades de Contexto', async () => {
+    const directory = tempDir('dialogo-export-privacidade-corte-');
+    directories.push(directory);
+    const project = createSyntheticProject(directory, opened, {
+      researchObjective: 'Objetivo sintético.',
+    });
+    const materialPath = writeTxt(directory, 'entrevista.txt', SYNTHETIC_TXT);
+    const material = await project.importMaterial({
+      filePath: materialPath,
+      externalCode: 'E01_SINTETICO',
+    });
+    const units = project.listContextUnits(material.id);
+    const word = 'recepção';
+    const unit = units.find((candidate) => candidate.excerptText.includes(word));
+    expect(unit).toBeDefined();
+    const relativeStart = unit!.excerptText.indexOf(word);
+    const splitOffset =
+      unit!.startOffset +
+      countCodePoints(unit!.excerptText.slice(0, relativeStart)) +
+      countCodePoints('recep');
+    project.splitAt(material.id, splitOffset);
+
+    const check = project.checkPrivacy([word]);
+    expect(check.ok).toBe(false);
+    const crossing = check.violations.find(
+      (violation) =>
+        violation.locationLabel === 'no texto do material E01_SINTETICO',
+    );
+    expect(crossing).toBeDefined();
+    expect(crossing!.snippet).toContain(word);
+    expect(crossing!.contextUnitLabel).toBeNull();
+  });
+
   it('salva termos por linha preservando vírgulas e bloqueia exportação em todo o projeto antes de gerar arquivos', async () => {
     const { directory, project } = await setupExportScenario();
     const outDir = path.join(directory, 'saida-bloqueada');
@@ -457,5 +490,72 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     expect(Array.isArray(exportedJson.quarantined_suggestions)).toBe(true);
     expect(Array.isArray(exportedJson.researcher_decisions_log)).toBe(true);
     expect(jsonText).not.toContain('NomeFicticioInexistente');
+  });
+
+  it('calcula offsets em pontos de código Unicode mesmo com emoji antes do trecho', async () => {
+    const directory = tempDir('dialogo-export-emoji-');
+    directories.push(directory);
+    const project = createSyntheticProject(directory, opened, {
+      researchObjective: 'Objetivo sintético.',
+    });
+    const materialPath = writeTxt(
+      directory,
+      'entrevista-emoji.txt',
+      [
+        '😀 Entrevista sintética com emoji.',
+        'Entrevistado: O acolhimento foi bom.',
+      ].join('\n'),
+    );
+    const material = await project.importMaterial({
+      filePath: materialPath,
+      externalCode: 'E01_SINTETICO',
+      title: 'Entrevista sintética com emoji',
+    });
+    const units = project.listContextUnits(material.id);
+    const phrase = 'acolhimento';
+    const unit = units.find((candidate) =>
+      candidate.excerptText.includes(phrase),
+    );
+    expect(unit).toBeDefined();
+    const startOffset =
+      unit!.startOffset +
+      countCodePoints(
+        unit!.excerptText.slice(0, unit!.excerptText.indexOf(phrase)),
+      );
+    const endOffset = startOffset + countCodePoints(phrase);
+    project.createManualCoding({
+      contextUnitId: unit!.id,
+      startOffset,
+      endOffset,
+      codeName: 'Acolhimento',
+      categoryName: 'Cuidado',
+      subcategoryName: 'Chegada',
+      originType: 'indutivo',
+    });
+
+    const outDir = path.join(directory, 'saida-emoji');
+    const result = await project.exportProject({
+      outputDir: outDir,
+      blockedTerms: [],
+    });
+    expect(result.validatedLinksCount).toBe(1);
+
+    const matrixBuffer = readFileSync(
+      path.join(outDir, EXPORT_FILE_NAMES.matrix_csv),
+    );
+    const rows = parseCsvRows(matrixBuffer);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]![1]).toMatch(/^CU-\d{3}$/);
+    expect(rows[1]![4]).toBe(phrase);
+    const exportedStart = Number(rows[1]![2]);
+    const exportedEnd = Number(rows[1]![3]);
+    const materialText = readMaterialContent(
+      project.filePath,
+      'E01_SINTETICO',
+    );
+    expect(sliceCodePoints(materialText, exportedStart, exportedEnd)).toBe(
+      phrase,
+    );
+    expect(exportedStart).toBeLessThan(materialText.indexOf(phrase));
   });
 });
