@@ -512,13 +512,24 @@ export function findPrivacyViolations(
             textNfc,
             match.index + match[0].length,
           );
-          const range = target.contextRanges.find(
+          const containing = target.contextRanges.find(
             (candidate) =>
               startCodePoint >= candidate.startOffset &&
               endCodePoint <= candidate.endOffset,
           );
-          if (range) {
-            contextUnitLabel = range.label;
+          if (containing) {
+            contextUnitLabel = containing.label;
+          } else {
+            const overlapping = target.contextRanges.filter(
+              (candidate) =>
+                startCodePoint < candidate.endOffset &&
+                endCodePoint > candidate.startOffset,
+            );
+            if (overlapping.length > 0) {
+              contextUnitLabel = overlapping
+                .map((candidate) => candidate.label)
+                .join(' e ');
+            }
           }
         }
         violations.push({

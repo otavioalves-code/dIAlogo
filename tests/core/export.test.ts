@@ -243,7 +243,9 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     );
     expect(crossing).toBeDefined();
     expect(crossing!.snippet).toContain(word);
-    expect(crossing!.contextUnitLabel).toBeNull();
+    expect(crossing!.contextUnitLabel).toMatch(
+      /^E01_SINTETICO · CU-\d{3} e E01_SINTETICO · CU-\d{3}$/,
+    );
   });
 
   it('salva termos por linha preservando vírgulas e bloqueia exportação em todo o projeto antes de gerar arquivos', async () => {
@@ -263,6 +265,16 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
 
     // Nenhum arquivo foi gerado quando a trava bloqueou.
     expect(existsSync(outDir)).toBe(false);
+
+    // Lista vazia na exportação não desliga a trava salva; limpar exige salvar termos.
+    await expect(
+      project.exportProject({ outputDir: outDir, blockedTerms: [] }),
+    ).rejects.toThrow(UserFacingError);
+    expect(existsSync(outDir)).toBe(false);
+    expect(project.getExportReadiness().blockedTerms).toEqual([
+      'Silva, Maria',
+      'recepção',
+    ]);
 
     const checkMaterial = project.checkPrivacy();
     expect(checkMaterial.ok).toBe(false);
@@ -392,6 +404,11 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     expect(reportText).toContain('E01_SINTETICO · CU-003');
     expect(reportText).toContain('O acolhimento começou na recepção.');
     expect(reportText).toContain('Como você avalia o acolhimento?');
+    // Códigos em subcategorias diferentes da mesma Categoria ficam no mesmo grupo de citações.
+    const quotesSection = reportText.slice(idx4);
+    expect(
+      quotesSection.split('Organização do cuidado').length - 1,
+    ).toBe(1);
     // Trecho rejeitado de E02 e paráfrase de quarentena omitidos do corpo do relatório.
     expect(reportText).not.toContain('O retorno ocorreu sem demora.');
     expect(reportText).not.toContain(

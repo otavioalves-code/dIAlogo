@@ -176,6 +176,7 @@ export interface ValidatedLinkExportRow {
   codeId: string;
   codeName: string;
   categoryId: string | null;
+  rootCategoryId: string | null;
   categoryName: string;
   subcategoryName: string;
   categoryOrder: number;
@@ -186,7 +187,7 @@ export interface ValidatedLinkExportRow {
 
 export interface CodeFrequencyRow {
   codeId: string;
-  categoryId: string | null;
+  rootCategoryId: string | null;
   categoryName: string;
   subcategoryName: string;
   codeName: string;
@@ -847,6 +848,11 @@ export function collectExportSnapshot(
               c.id AS code_id,
               c.name AS code_name,
               c.category_id,
+              CASE
+                WHEN cat.level = 1 THEN cat.id
+                WHEN cat.level = 2 THEN cat.parent_id
+                ELSE NULL
+              END AS root_category_id,
               COALESCE(
                 CASE
                   WHEN cat.level = 1 THEN cat.name
@@ -897,6 +903,7 @@ export function collectExportSnapshot(
     code_id: string;
     code_name: string;
     category_id: string | null;
+    root_category_id: string | null;
     category_name: string;
     subcategory_name: string;
     category_order: number;
@@ -918,6 +925,7 @@ export function collectExportSnapshot(
     codeId: String(row.code_id),
     codeName: String(row.code_name),
     categoryId: row.category_id ? String(row.category_id) : null,
+    rootCategoryId: row.root_category_id ? String(row.root_category_id) : null,
     categoryName: String(row.category_name),
     subcategoryName: String(row.subcategory_name),
     categoryOrder: Number(row.category_order),
@@ -935,7 +943,7 @@ export function collectExportSnapshot(
     } else {
       freqMap.set(link.codeId, {
         codeId: link.codeId,
-        categoryId: link.categoryId,
+        rootCategoryId: link.rootCategoryId,
         categoryName: link.categoryName,
         subcategoryName: link.subcategoryName,
         codeName: link.codeName,
@@ -978,14 +986,14 @@ export function collectExportSnapshot(
   const groupMap = new Map<string, ValidatedLinkExportRow[]>();
   const orderedCategoryKeys = [
     ...new Set(
-      frequencyRows.map((row) => row.categoryId ?? '__sem_categoria__'),
+      frequencyRows.map((row) => row.rootCategoryId ?? '__sem_categoria__'),
     ),
   ];
   for (const categoryKey of orderedCategoryKeys) {
     groupMap.set(categoryKey, []);
   }
   for (const link of validatedLinks) {
-    const key = link.categoryId ?? '__sem_categoria__';
+    const key = link.rootCategoryId ?? '__sem_categoria__';
     const list = groupMap.get(key) ?? [];
     list.push(link);
     groupMap.set(key, list);
@@ -995,7 +1003,7 @@ export function collectExportSnapshot(
       categoryName:
         quotes[0]?.categoryName ||
         frequencyRows.find(
-          (row) => (row.categoryId ?? '__sem_categoria__') === categoryKey,
+          (row) => (row.rootCategoryId ?? '__sem_categoria__') === categoryKey,
         )?.categoryName ||
         'Sem categoria',
       quotes,

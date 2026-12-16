@@ -263,10 +263,14 @@ export async function exportProjectFiles(
   }
   const outputDir = path.resolve(trimmedDir);
 
+  const savedTerms = getPrivacyBlockedTerms(db, projectId);
+  const requestedTerms = request.blockedTerms;
+  // Lista vazia/ausente na exportação não apaga a trava salva: para limpar a
+  // lista, o pesquisador usa explicitamente o canal de salvar termos.
   const terms =
-    request.blockedTerms !== undefined
-      ? savePrivacyBlockedTerms(db, projectId, request.blockedTerms)
-      : getPrivacyBlockedTerms(db, projectId);
+    requestedTerms !== undefined && requestedTerms.length > 0
+      ? savePrivacyBlockedTerms(db, projectId, requestedTerms)
+      : savedTerms;
 
   // A trava local de privacidade precisa aprovar todo o projeto antes de gerar
   // ou gravar qualquer arquivo.
