@@ -266,11 +266,19 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     // Nenhum arquivo foi gerado quando a trava bloqueou.
     expect(existsSync(outDir)).toBe(false);
 
-    // Lista vazia na exportação não desliga a trava salva; limpar exige salvar termos.
+    // Lista vazia (ou só com espaços) na exportação não desliga a trava salva;
+    // limpar exige salvar termos.
     await expect(
       project.exportProject({ outputDir: outDir, blockedTerms: [] }),
     ).rejects.toThrow(UserFacingError);
+    await expect(
+      project.exportProject({ outputDir: outDir, blockedTerms: ['   '] }),
+    ).rejects.toThrow(UserFacingError);
     expect(existsSync(outDir)).toBe(false);
+    // Exportação bloqueada com outra lista temporária também preserva a lista salva.
+    await expect(
+      project.exportProject({ outputDir: outDir, blockedTerms: ['continuidade'] }),
+    ).rejects.toThrow(UserFacingError);
     expect(project.getExportReadiness().blockedTerms).toEqual([
       'Silva, Maria',
       'recepção',
@@ -399,6 +407,7 @@ describe('exportação científica e trava de privacidade (Issue #15)', () => {
     expect(reportText).toContain('5');
     expect(reportText).toContain('Organização do cuidado > Porta de entrada > Acesso; "Recepção"');
     expect(reportText).toContain('25.00%');
+    expect(reportText).toContain('100.00%');
     expect(reportText).toContain('E01_SINTETICO · CU-001');
     expect(reportText).toContain('E01_SINTETICO · CU-002');
     expect(reportText).toContain('E01_SINTETICO · CU-003');

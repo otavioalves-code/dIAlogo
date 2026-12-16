@@ -114,8 +114,9 @@ npm start
     proibidos (um por linha, preservando vírgulas em nomes como `Silva, Maria`)
     e varre **todo o projeto** (materiais, objetivo, notas, sugestões, Bandeja
     de Atenção, Códigos, Categorias e trilha de auditoria) antes de gerar
-    qualquer arquivo, sem enviar dados para fora. Quando aprovada, a exportação
-    grava na pasta escolhida:
+    qualquer arquivo, sem enviar dados para fora. Para remover a trava, apague
+    os termos e clique em **Salvar termos proibidos** (limpar a caixa sem salvar
+    mantém a lista salva). Quando aprovada, a exportação grava na pasta escolhida:
     - `dialogo-relatorio-pesquisa.docx`: 4 seções fixas (Identificação com
       `SHA-256` e versão do app; Como a análise foi feita com tamanho dos lotes,
       total de sugestões, placar e aviso de protagonismo do pesquisador;

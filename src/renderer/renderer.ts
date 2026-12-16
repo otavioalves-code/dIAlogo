@@ -4623,7 +4623,9 @@ async function handleCheckPrivacy(): Promise<void> {
   setMessage(element('export-privacy-message'), '', null);
   try {
     const terms = privacyTermsFromInput();
-    const check = await unwrap(api.checkPrivacy(terms));
+    const check = await unwrap(
+      api.checkPrivacy(terms.length > 0 ? terms : undefined),
+    );
     if (check.termsCount === 0) {
       setMessage(
         element('export-privacy-message'),

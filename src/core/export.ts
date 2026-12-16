@@ -11,6 +11,7 @@ import { buildAuditAnnexDocx, buildResearchReportDocx } from './export-docx';
 import {
   assertPrivacyClear,
   getPrivacyBlockedTerms,
+  normalizePrivacyTerms,
   savePrivacyBlockedTerms,
 } from './privacy';
 import type {
@@ -264,17 +265,20 @@ export async function exportProjectFiles(
   const outputDir = path.resolve(trimmedDir);
 
   const savedTerms = getPrivacyBlockedTerms(db, projectId);
-  const requestedTerms = request.blockedTerms;
+  const requestedTerms =
+    request.blockedTerms !== undefined
+      ? normalizePrivacyTerms(request.blockedTerms)
+      : [];
   // Lista vazia/ausente na exportação não apaga a trava salva: para limpar a
   // lista, o pesquisador usa explicitamente o canal de salvar termos.
-  const terms =
-    requestedTerms !== undefined && requestedTerms.length > 0
-      ? savePrivacyBlockedTerms(db, projectId, requestedTerms)
-      : savedTerms;
+  const terms = requestedTerms.length > 0 ? requestedTerms : savedTerms;
 
   // A trava local de privacidade precisa aprovar todo o projeto antes de gerar
-  // ou gravar qualquer arquivo.
+  // ou gravar qualquer arquivo. A lista só é persistida se a trava aprovar.
   assertPrivacyClear(db, projectId, terms);
+  if (requestedTerms.length > 0) {
+    savePrivacyBlockedTerms(db, projectId, requestedTerms);
+  }
 
   const snapshot = collectExportSnapshot(db, projectId);
   const appVersion = readAppVersion();
