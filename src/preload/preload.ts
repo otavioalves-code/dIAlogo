@@ -57,6 +57,11 @@ const bridge: DialogoBridge = {
     invoke(IPC_CHANNELS.moveCategoryNode, request),
   renameCode: (request) => invoke(IPC_CHANNELS.renameCode, request),
   mergeCodes: (request) => invoke(IPC_CHANNELS.mergeCodes, request),
+  chooseExportDirectory: () => invoke(IPC_CHANNELS.chooseExportDirectory),
+  getExportReadiness: () => invoke(IPC_CHANNELS.getExportReadiness),
+  savePrivacyTerms: (terms) => invoke(IPC_CHANNELS.savePrivacyTerms, terms),
+  checkPrivacy: (terms) => invoke(IPC_CHANNELS.checkPrivacy, terms),
+  exportProject: (request) => invoke(IPC_CHANNELS.exportProject, request),
   onGenerationProgress: (callback) => {
     const listener = (
       _event: unknown,

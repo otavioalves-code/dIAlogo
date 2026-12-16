@@ -151,6 +151,14 @@ CREATE TABLE IF NOT EXISTS researcher_decisions_log (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS privacy_blocked_terms (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    term TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (project_id, term)
+) STRICT;
+
 CREATE TRIGGER IF NOT EXISTS trg_research_materials_immutable
 BEFORE UPDATE OF content_text, content_sha256 ON research_materials
 WHEN EXISTS (SELECT 1 FROM context_units WHERE research_material_id = NEW.id)

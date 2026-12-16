@@ -37,4 +37,9 @@ export const IPC_CHANNELS = {
   moveCategoryNode: 'dialogo:move-category-node',
   renameCode: 'dialogo:rename-code',
   mergeCodes: 'dialogo:merge-codes',
+  chooseExportDirectory: 'dialogo:choose-export-directory',
+  getExportReadiness: 'dialogo:get-export-readiness',
+  savePrivacyTerms: 'dialogo:save-privacy-terms',
+  checkPrivacy: 'dialogo:check-privacy',
+  exportProject: 'dialogo:export-project',
 } as const;
