@@ -29,6 +29,11 @@ const bridge: DialogoBridge = {
   clearAiKey: (provider) => invoke(IPC_CHANNELS.clearAiKey, provider),
   getPendingGeneration: (materialId) =>
     invoke(IPC_CHANNELS.getPendingGeneration, materialId),
+  getExportStatus: () => invoke(IPC_CHANNELS.getExportStatus),
+  listProhibitedTerms: () => invoke(IPC_CHANNELS.listProhibitedTerms),
+  saveProhibitedTerms: (terms) => invoke(IPC_CHANNELS.saveProhibitedTerms, terms),
+  chooseExportDirectory: () => invoke(IPC_CHANNELS.chooseExportDirectory),
+  exportProject: (request) => invoke(IPC_CHANNELS.exportProject, request),
   generateSuggestions: (request) =>
     invoke(IPC_CHANNELS.generateSuggestions, request),
   listQuarantine: (materialId, includeResolved) =>

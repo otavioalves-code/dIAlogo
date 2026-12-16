@@ -1147,6 +1147,22 @@
           ></p>
           <div id="context-units" data-testid="context-units"></div>
         </section>
+
+        <section id="export-panel" data-testid="export-panel" class="panel">
+          <h2>Exportar resultados (etapa 7)</h2>
+          <p class="hint">A exportação é uma fotografia do estado atual. Os arquivos são gerados localmente, sem enviar texto a serviços externos.</p>
+          <p id="export-status" data-testid="export-status" class="notice-inline"></p>
+          <div class="field">
+            <label for="prohibited-terms">Termos proibidos para a trava de privacidade</label>
+            <textarea id="prohibited-terms" data-testid="prohibited-terms" rows="3" placeholder="Um termo por linha (nomes, cidades, instituições ou apelidos)"></textarea>
+            <p class="hint">Antes de gerar qualquer arquivo, cada Material de Pesquisa é verificado localmente.</p>
+          </div>
+          <div class="row">
+            <button id="save-prohibited-terms" data-testid="save-prohibited-terms" type="button" class="secondary">Salvar termos</button>
+            <button id="export-project" data-testid="export-project" type="button">Escolher pasta e exportar</button>
+          </div>
+          <p id="export-message" data-testid="export-message" class="message" role="alert" aria-live="polite"></p>
+        </section>
       </section>
     </main>
   </body>

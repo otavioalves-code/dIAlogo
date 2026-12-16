@@ -25,6 +25,7 @@ import type {
   CreateManualCodingRequest,
   CreateProjectRequest,
   EditSuggestionRequest,
+  ExportRequest,
   GenerateSuggestionsRequest,
   GenerationProgress,
   ImportMaterialRequest,
@@ -181,6 +182,14 @@ export function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.getPendingGeneration, (materialId: string) =>
     requireProject().getPendingGeneration(materialId),
   );
+  handle(IPC_CHANNELS.getExportStatus, () => requireProject().getExportStatus());
+  handle(IPC_CHANNELS.listProhibitedTerms, () => requireProject().listProhibitedTerms());
+  handle(IPC_CHANNELS.saveProhibitedTerms, (terms: string[]) => requireProject().saveProhibitedTerms(terms));
+  handle(IPC_CHANNELS.chooseExportDirectory, async () => {
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  });
+  handle(IPC_CHANNELS.exportProject, (request: ExportRequest) => requireProject().exportProject(request));
 
   handle(
     IPC_CHANNELS.generateSuggestions,

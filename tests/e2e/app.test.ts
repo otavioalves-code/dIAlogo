@@ -1,4 +1,6 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import JSZip from 'jszip';
 import {
   _electron as electron,
   type ElectronApplication,
@@ -6,6 +8,7 @@ import {
 } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { countCodePoints, sliceCodePoints } from '../../src/core/text-offsets';
+import type { DialogoBridge } from '../../src/core/types';
 import {
   SYNTHETIC_DOCX_PARAGRAPHS,
   SYNTHETIC_PARAGRAPH_TXT,
@@ -3172,6 +3175,136 @@ describe('janela Electron ponta a ponta', () => {
           // O aplicativo já pode ter sido fechado pelo teste.
         }
       }
+    }
+  });
+
+  it('exibe o aviso de pendências, bloqueia termos proibidos e exporta arquivos locais', async () => {
+    const exportProjectFile = newProjectFile(directory, 'exportacao-etapa-7');
+    const exportDirectory = path.join(directory, 'exportacao-gerada');
+    const exportUserData = tempDir('dialogo-e2e-exportacao-userdata-');
+    const { app, page } = await launch({ env: { DIALOGO_AI_SIMULATOR: '1' }, userDataDir: exportUserData });
+    try {
+      await app.evaluate(({ dialog }, output) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [output] });
+      }, exportDirectory);
+      await page.getByTestId('project-path').fill(exportProjectFile);
+      await page.getByTestId('project-title').fill('E01_SINTETICO');
+      await page.getByTestId('project-objective').fill('Objetivo sintético.');
+      await page.getByTestId('project-notes').fill('Notas sintéticas.');
+      await page.getByTestId('create-project').click();
+      await page.waitForSelector('[data-testid="workspace-screen"]', { state: 'visible' });
+      await page.getByTestId('anonymization-ack').check();
+      await page.getByTestId('material-path').fill(txtPath);
+      await page.getByTestId('material-title').fill('E01_SINTETICO');
+      await page.getByTestId('import-material').click();
+      await page.waitForSelector('[data-testid="material-code-E01"]');
+      const workspace = await page.evaluate(async () => (window as unknown as { dialogo: DialogoBridge }).dialogo.getWorkspace());
+      expect(workspace.ok).toBe(true);
+      if (!workspace.ok || !workspace.value) throw new Error('O projeto sintético não foi aberto.');
+      const imported = workspace.value.materials[0]!;
+      const contextUnits = await page.evaluate(async (materialId) => {
+        const api = (window as unknown as { dialogo: DialogoBridge }).dialogo;
+        return api.listContextUnits(materialId);
+      }, imported.id);
+      expect(contextUnits.ok).toBe(true);
+      if (!contextUnits.ok) throw new Error('As Unidades de Contexto sintéticas não foram carregadas.');
+      const excerpt = 'Foi acolhedor desde a chegada.';
+      const fullText = SYNTHETIC_TXT;
+      const excerptIndex = fullText.indexOf(excerpt);
+      const startOffset = Array.from(fullText.slice(0, excerptIndex)).length;
+      const contextUnit = contextUnits.value.find((unit) => unit.excerptText.includes(excerpt));
+      expect(contextUnit).toBeDefined();
+      const manualCoding = await page.evaluate(async (request) => {
+        const api = (window as unknown as { dialogo: DialogoBridge }).dialogo;
+        return api.createManualCoding(request);
+      }, {
+        contextUnitId: contextUnit!.id,
+        startOffset,
+        endOffset: startOffset + Array.from(excerpt).length,
+        codeName: 'Acolhimento',
+        categoryName: 'Experiência',
+        subcategoryName: 'Recepção',
+        originType: 'indutivo' as const,
+      });
+      expect(manualCoding.ok).toBe(true);
+      const generated = await page.evaluate(async (materialId) => {
+        const api = (window as unknown as { dialogo: DialogoBridge }).dialogo;
+        return api.generateSuggestions({ materialId, provider: 'local', model: 'simulador', batchSize: 5, replacePending: false });
+      }, imported.id);
+      expect(generated.ok).toBe(true);
+
+      await page.getByTestId('prohibited-terms').fill('Objetivo sintético.');
+      await page.getByTestId('export-project').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="export-message"]')?.textContent?.includes('Conteúdo completo'));
+      const blockedMessage = await page.getByTestId('export-message').textContent();
+      expect(blockedMessage).toContain('bloqueada');
+      expect(blockedMessage).toContain('projects.research_objective');
+      expect(blockedMessage).toContain('sem Unidade de Contexto');
+      expect(blockedMessage).toContain('Objetivo sintético.');
+      expect(await page.getByTestId('export-status').textContent()).toMatch(/2 trecho\(s\).*1 item\(ns\)/);
+
+      await page.getByTestId('prohibited-terms').fill('fictícia');
+      await page.getByTestId('export-project').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="export-message"]')?.textContent?.includes('CU-'));
+      const materialBlockedMessage = await page.getByTestId('export-message').textContent();
+      expect(materialBlockedMessage).toContain('bloqueada');
+      expect(materialBlockedMessage).toContain('E01');
+      expect(materialBlockedMessage).toContain('CU-');
+      expect(materialBlockedMessage).toContain('Conteúdo completo');
+
+      await page.getByTestId('prohibited-terms').fill('');
+      await page.getByTestId('export-project').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="export-message"]')?.textContent?.includes('Exportação concluída'));
+
+      const reportPath = path.join(exportDirectory, 'dialogo-relatorio-pesquisa.docx');
+      const auditPath = path.join(exportDirectory, 'dialogo-anexo-auditoria.docx');
+      const matrixPath = path.join(exportDirectory, 'dialogo-matriz-codificacao.csv');
+      const frequenciesPath = path.join(exportDirectory, 'dialogo-frequencias.csv');
+      const jsonPath = path.join(exportDirectory, 'dialogo-projeto.json');
+      for (const file of [reportPath, auditPath, matrixPath, frequenciesPath, jsonPath]) expect(readFileSync(file).length).toBeGreaterThan(0);
+      const zip = await JSZip.loadAsync(readFileSync(reportPath));
+      const reportXml = await zip.file('word/document.xml')!.async('string');
+      expect(reportXml).toContain('1. Identificação');
+      expect(reportXml).toContain('4. Citações');
+      expect(reportXml).toContain('SHA-256');
+      expect(reportXml).toContain('Lote de 5 Unidade(s) de Contexto');
+      expect(reportXml).toContain('Placar das sugestões de IA: 0 aceitas, 0 editadas, 0 rejeitadas e 2 pendentes.');
+      expect(reportXml).toContain('Codificações manuais: 1 registradas, 1 validadas e 0 rejeitadas.');
+      expect(reportXml).toContain('E01');
+      expect(reportXml).toContain('Foi acolhedor desde a chegada.');
+      const quotedTextPosition = reportXml.indexOf('Foi acolhedor desde a chegada.');
+      expect(quotedTextPosition).toBeGreaterThanOrEqual(0);
+      const quotedTextRunStart = reportXml.lastIndexOf('<w:r', quotedTextPosition);
+      expect(reportXml.slice(quotedTextRunStart, quotedTextPosition)).toContain('<w:b');
+      const auditZip = await JSZip.loadAsync(readFileSync(auditPath));
+      const auditXml = await auditZip.file('word/document.xml')!.async('string');
+      expect(auditXml).toContain('Trilha cronológica de decisões');
+      expect(auditXml).toContain('criar_manual');
+      expect(auditXml).toContain('Acolhimento');
+      expect(auditXml).toContain('Sugestão simulada que deve ser retida pela verificação local.');
+      const matrix = readFileSync(matrixPath, 'utf8');
+      expect(matrix.charCodeAt(0)).toBe(0xfeff);
+      expect(matrix).toContain('material;context_unit_id;start_offset;end_offset');
+      expect(matrix).toContain(`E01;${contextUnit!.id};${startOffset};${startOffset + Array.from(excerpt).length}`);
+      expect(matrix).toContain(excerpt);
+      const frequencies = readFileSync(frequenciesPath, 'utf8');
+      expect(frequencies.charCodeAt(0)).toBe(0xfeff);
+      expect(frequencies).toContain('categoria;subcategoria;codigo;contagem;porcentagem');
+      expect(frequencies).toContain('Experiência;Recepção;Acolhimento;1;100.00');
+      const portable = readFileSync(jsonPath, 'utf8');
+      expect(portable.charCodeAt(0)).not.toBe(0xfeff);
+      const portableProject = JSON.parse(portable) as { entities: { research_materials: Array<{ title: string }>; categories: Array<{ id: string; name: string; parent_id: string | null }>; codes: Array<{ id: string; name: string; category_id: string | null }>; unit_codes: Array<{ code_id: string }> } };
+      expect(portableProject.entities.research_materials[0]?.title).toBe('E01_SINTETICO');
+      const rootCategory = portableProject.entities.categories.find((category) => category.name === 'Experiência');
+      const subcategory = portableProject.entities.categories.find((category) => category.name === 'Recepção');
+      const code = portableProject.entities.codes.find((entry) => entry.name === 'Acolhimento');
+      expect(rootCategory?.id).toBeTruthy();
+      expect(subcategory?.parent_id).toBe(rootCategory?.id);
+      expect(code?.category_id).toBe(subcategory?.id);
+      expect(portableProject.entities.unit_codes[0]?.code_id).toBe(code?.id);
+    } finally {
+      try { await app.close(); } catch { /* A janela pode já estar fechada. */ }
+      rmSync(exportUserData, { recursive: true, force: true });
     }
   });
 });

@@ -42,6 +42,12 @@ import {
   moveCategoryNode,
   renameCode,
 } from './category-tree';
+import {
+  exportProject as writeProjectExports,
+  getExportStatus,
+  listProhibitedTerms,
+  saveProhibitedTerms,
+} from './export';
 import type {
   AdjustQuarantineRequest,
   AdjustQuarantineResult,
@@ -68,6 +74,10 @@ import type {
   RenameCodeRequest,
   StorageDiagnostics,
   ValidationQueueView,
+  ExportRequest,
+  ExportResult,
+  ExportStatus,
+  PrivacyTerm,
 } from './types';
 
 interface ProjectRow {
@@ -251,6 +261,22 @@ export class DialogoProject {
       )
       .all(this.projectId) as unknown as MaterialRow[];
     return rows.map(materialSummary);
+  }
+
+  getExportStatus(): ExportStatus {
+    return getExportStatus(this.db, this.projectId);
+  }
+
+  listProhibitedTerms(): PrivacyTerm[] {
+    return listProhibitedTerms(this.db, this.projectId);
+  }
+
+  saveProhibitedTerms(terms: string[]): PrivacyTerm[] {
+    return saveProhibitedTerms(this.db, this.projectId, terms);
+  }
+
+  exportProject(request: ExportRequest): Promise<ExportResult> {
+    return writeProjectExports(this.db, this.projectId, request.directory);
   }
 
   nextExternalCode(): string {

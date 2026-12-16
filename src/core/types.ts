@@ -141,6 +141,30 @@ export interface PendingGenerationState {
   quarantine: number;
 }
 
+export interface ExportStatus {
+  pendingRegistrationUnits: number;
+  attentionItems: number;
+}
+
+export interface PrivacyTerm {
+  id: string;
+  term: string;
+  createdAt: string;
+}
+
+export interface ExportRequest {
+  directory: string;
+}
+
+export interface ExportResult {
+  researchReportPath: string;
+  auditReportPath: string;
+  codingMatrixPath: string;
+  frequenciesPath: string;
+  portableJsonPath: string;
+  status: ExportStatus;
+}
+
 export type QuarantineOutcome = 'pendente' | 'ajustada' | 'descartada';
 
 export interface QuarantineEntryView {
@@ -450,6 +474,11 @@ export interface DialogoBridge {
   getPendingGeneration(
     materialId: string,
   ): Promise<Result<PendingGenerationState>>;
+  getExportStatus(): Promise<Result<ExportStatus>>;
+  listProhibitedTerms(): Promise<Result<PrivacyTerm[]>>;
+  saveProhibitedTerms(terms: string[]): Promise<Result<PrivacyTerm[]>>;
+  chooseExportDirectory(): Promise<Result<string | null>>;
+  exportProject(request: ExportRequest): Promise<Result<ExportResult>>;
   generateSuggestions(
     request: GenerateSuggestionsRequest,
   ): Promise<Result<GenerationSummary>>;

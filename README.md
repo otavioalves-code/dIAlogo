@@ -2,7 +2,7 @@
 
 Aplicativo desktop local de apoio à Análise de Conteúdo segundo Laurence Bardin,
 com protagonismo do pesquisador. O MVP será construído em fatias; esta entrega
-cobre as **etapas 1 a 6** do fluxo: criar/reabrir projeto, importar Material de
+cobre as **etapas 1 a 7** do fluxo: criar/reabrir projeto, importar Material de
 Pesquisa, revisar a divisão inicial em Unidades de Contexto, gerar sugestões com
 IA, conferir o resumo, validar cada sugestão na fila guiada em painel dividido e
 reorganizar a árvore de Categorias, Subcategorias e Códigos.
@@ -106,6 +106,15 @@ npm start
     para…**. **Renomear Código** preserva os vínculos e **Fundir Código** transfere
     os trechos para o destino em uma única transação, sem duplicar vínculos.
     Renomeações e movimentações também ficam na trilha de auditoria.
+
+15. **Exportar resultados (etapa 7)** fica disponível durante todo o projeto e
+    mostra quantos trechos aguardam revisão e quantos itens estão na Bandeja de
+    Atenção. Cadastre um termo por linha na trava de privacidade; se ele aparecer
+    no texto de um Material de Pesquisa, a exportação para antes de criar os
+    arquivos e informa o material, a Unidade de Contexto e o trecho completo.
+    Sem bloqueios, o aplicativo gera um relatório de pesquisa e um anexo de
+    auditoria em `.docx`, a matriz de codificação e as frequências em `.csv` e
+    uma cópia portátil do projeto em `.json`. Tudo é processado localmente.
 
 Os quatro provedores usam **Structured Outputs** com o mesmo contrato JSON
 Schema Draft 2020-12 portátil. O texto do material é escapado dentro de tags XML
@@ -216,16 +225,16 @@ tests/
 
 ## Escopo atual
 
-Incluído: etapas 1 a 6 (projeto, importação, recortes manuais, geração de
+Incluído: etapas 1 a 7 (projeto, importação, recortes manuais, geração de
 sugestões com IA, quarentena, resumo da geração, fila guiada de validação com
 persistência, árvore de categorias com inspeção de trechos, movimentação,
 renomeação e fusão de Códigos), codificação manual direta na fila guiada e
 Gaveta da árvore com busca e criação de Categorias, Subcategorias e Códigos a
 priori (issue #12), e telas transversais (Bandeja de Atenção completa com
 comparação lado a lado, `Ver no texto`, ajuste manual validado e descarte
-auditável, além da Trilha de Auditoria cronológica).
-
-Fora desta entrega: trava de privacidade e exportação (issue #15).
+auditável, além da Trilha de Auditoria cronológica), trava de privacidade local,
+relatórios científicos e de auditoria, tabelas CSV e cópia portátil JSON (issue
+#15).
 
 Limitação conhecida (issue #12): a fila guiada só lista Unidades de Contexto que
 têm sugestão da IA ou codificação manual já gravada. Uma Unidade de Contexto que
@@ -249,4 +258,6 @@ editando e rejeitando sugestões, codificar manualmente um trecho, criar e usar
 Categorias e Códigos pela Gaveta da árvore, reabrir um cartão pelo grifo, abrir a árvore de
 categorias, inspecionar trechos, arrastar ou mover um Código, renomear e fundir
 Códigos e reabrir o arquivo `.dialogo.sqlite` para conferir decisões, vínculos e
-auditoria.
+auditoria. Na etapa 7, testar um termo proibido sintético e confirmar o bloqueio,
+depois removê-lo, exportar os cinco arquivos e conferir o conteúdo e a contagem
+de pendências exibida antes da geração.

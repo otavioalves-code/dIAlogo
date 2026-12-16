@@ -200,6 +200,7 @@ function applyWorkspace(state: WorkspaceState): void {
 
   renderMaterials(state.materials);
   element('context-panel').hidden = true;
+  element('export-panel').hidden = false;
   element('context-units').replaceChildren();
   currentMaterialId = null;
   currentMaterial = null;
@@ -208,6 +209,8 @@ function applyWorkspace(state: WorkspaceState): void {
   setMessage(element('import-message'), '', null);
   setMessage(element('materials-message'), '', null);
   setMessage(element('ai-message'), '', null);
+  setMessage(element('export-message'), '', null);
+  void refreshExportStatus();
   setMessage(element('summary-message'), '', null);
   element('generation-summary-panel').hidden = true;
   element('quarantine-panel').hidden = true;
@@ -234,6 +237,32 @@ function applyWorkspace(state: WorkspaceState): void {
   void refreshQuarantineBadge();
   void refreshNextCode();
   void refreshCategoryTree();
+}
+
+async function refreshExportStatus(): Promise<void> {
+  try {
+    const [status, terms] = await Promise.all([api.getExportStatus(), api.listProhibitedTerms()]);
+    const value = await unwrap(Promise.resolve(status));
+    const savedTerms = await unwrap(Promise.resolve(terms));
+    element('export-status').textContent = `${value.pendingRegistrationUnits} trecho(s) ainda pendente(s) e ${value.attentionItems} item(ns) na Bandeja de Atenção.`;
+    element<HTMLTextAreaElement>('prohibited-terms').value = savedTerms.map((term) => term.term).join('\n');
+  } catch (error) {
+    showError(element('export-message'), error);
+  }
+}
+
+async function handleExport(): Promise<void> {
+  try {
+    await unwrap(api.saveProhibitedTerms(splitList(element<HTMLTextAreaElement>('prohibited-terms').value)));
+    await refreshExportStatus();
+    const directory = await unwrap(api.chooseExportDirectory());
+    if (!directory) return;
+    const result = await unwrap(api.exportProject({ directory }));
+    setMessage(element('export-message'), `Exportação concluída: ${result.researchReportPath}`, 'success');
+    await refreshExportStatus();
+  } catch (error) {
+    showError(element('export-message'), error);
+  }
 }
 
 function renderMaterials(materials: MaterialSummary[]): void {
@@ -4392,6 +4421,18 @@ function wireEvents(): void {
   });
   element('generate-suggestions').addEventListener('click', () => {
     void handleGenerateSuggestions();
+  });
+  element('save-prohibited-terms').addEventListener('click', async () => {
+    try {
+      const terms = await unwrap(api.saveProhibitedTerms(splitList(element<HTMLTextAreaElement>('prohibited-terms').value)));
+      setMessage(element('export-message'), `${terms.length} termo(s) proibido(s) salvo(s) localmente.`, 'success');
+      await refreshExportStatus();
+    } catch (error) {
+      showError(element('export-message'), error);
+    }
+  });
+  element('export-project').addEventListener('click', () => {
+    void handleExport();
   });
   element('review-attention').addEventListener('click', () => {
     void handleReviewAttention();
